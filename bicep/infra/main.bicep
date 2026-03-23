@@ -13,6 +13,10 @@ param environmentName string
 @allowed([ 'uaenorth', 'southafricanorth', 'westeurope', 'southcentralus', 'australiaeast', 'canadaeast', 'eastus', 'eastus2', 'francecentral', 'japaneast', 'northcentralus', 'swedencentral', 'switzerlandnorth', 'uksouth' ])
 param location string
 
+@description('Location of the API Center service. Leave blank to use primary location, where API Center is available in that region.')
+@allowed(['', 'australiaeast', 'canadacentral', 'centralindia', 'eastus', 'francecentral', 'swedencentral', 'uksouth', 'westeurope' ])
+param apicLocation string = ''
+
 @description('Tags to be applied to resources.')
 param tags object = { 'azd-env-name': environmentName, 'SecurityControl': 'Ignore' }
 
@@ -88,6 +92,12 @@ param apicServiceName string = ''
 @description('Name of the AI Foundry resource. Leave blank to use default naming conventions.')
 param aiFoundryResourceName string = ''
 
+@description('Name of the Azure Key Vault. Leave blank to use default naming conventions.')
+param keyVaultName string = ''
+
+@description('Name of the Azure Managed Redis resource. Leave blank to use default naming conventions.')
+param redisCacheName string = ''
+
 //
 // NETWORKING PARAMETERS - Network configuration and access controls
 //
@@ -160,6 +170,7 @@ param existingPrivateDnsZones object = {
   // cognitiveServices: '/subscriptions/{sub-id}/resourceGroups/{rg}/providers/Microsoft.Network/privateDnsZones/privatelink.cognitiveservices.azure.com'
   // apimGateway: '/subscriptions/{sub-id}/resourceGroups/{rg}/providers/Microsoft.Network/privateDnsZones/privatelink.azure-api.net'
   // aiServices: '/subscriptions/{sub-id}/resourceGroups/{rg}/providers/Microsoft.Network/privateDnsZones/privatelink.services.ai.azure.com'
+  // redis: '/subscriptions/{sub-id}/resourceGroups/{rg}/providers/Microsoft.Network/privateDnsZones/privatelink.redis.azure.net'
 }
 
 // PRIVATE ENDPOINTS - Names for private endpoints for various services
@@ -193,6 +204,12 @@ param apimV2PrivateEndpointName string = ''
 @description('AI Foundry private endpoint base name. Leave blank to use default naming conventions.')
 param aiFoundryPrivateEndpointName string = ''
 
+@description('Key Vault private endpoint name. Leave blank to use default naming conventions.')
+param keyVaultPrivateEndpointName string = ''
+
+@description('Azure Managed Redis private endpoint name. Leave blank to use default naming conventions.')
+param redisPrivateEndpointName string = ''
+
 // Services network access configuration
 
 @description('Network type for API Management service. Applies only to Premium and Developer SKUs.')
@@ -224,6 +241,14 @@ param aiContentSafetyExternalNetworkAccess string = 'Disabled'
 @description('AI Foundry external network access.')
 @allowed([ 'Enabled', 'Disabled' ])
 param aiFoundryExternalNetworkAccess string = 'Disabled'
+
+@description('Key Vault external network access.')
+@allowed([ 'Enabled', 'Disabled' ])
+param keyVaultExternalNetworkAccess string = 'Disabled'
+
+@description('Azure Managed Redis public network access. When Disabled, private endpoint is the exclusive access method.')
+@allowed([ 'Enabled', 'Disabled' ])
+param redisPublicNetworkAccess string = 'Disabled'
 
 @description('Use Azure Monitor Private Link Scope for Log Analytics and Application Insights.')
 param useAzureMonitorPrivateLinkScope bool = false
@@ -258,6 +283,32 @@ param entraAuth bool = false
 @description('Enable API Center for API governance and discovery.')
 param enableAPICenter bool = true
 
+@description('Enable Azure Managed Redis (AMR). When true (default), the Redis resource and APIM cache integration are provisioned.')
+param enableManagedRedis bool = true
+
+@description('Azure Monitor diagnostic log settings for inference APIs. Controls frontend/backend request/response headers, body bytes, and LLM-specific log settings.')
+param azureMonitorLogSettings object = {
+  frontend: {
+    request:  { headers: [], body: { bytes: 0 } }
+    response: { headers: [], body: { bytes: 0 } }
+  }
+  backend: {
+    request:  { headers: [], body: { bytes: 0 } }
+    response: { headers: [], body: { bytes: 0 } }
+  }
+  largeLanguageModel: {
+    logs: 'enabled'
+    requests:  { messages: 'all', maxSizeInBytes: 262144 }
+    responses: { messages: 'all', maxSizeInBytes: 262144 }
+  }
+}
+
+@description('Application Insights diagnostic log settings for inference APIs. Controls which headers are captured and body byte limits.')
+param appInsightsLogSettings object = {
+  headers: [ 'Content-type', 'User-agent', 'x-ms-region', 'x-ratelimit-remaining-tokens', 'x-ratelimit-remaining-requests' ]
+  body: { bytes: 0 }
+}
+
 //
 // COMPUTE SKU & SIZE - SKUs and capacity settings for services
 //
@@ -286,6 +337,76 @@ param aiContentSafetySkuName string = 'S0'
 @description('SKU for the API Center service.')
 @allowed(['Free', 'Standard'])
 param apicSku string = 'Free'
+
+@description('SKU for the Key Vault service.')
+@allowed(['standard', 'premium'])
+param keyVaultSkuName string = 'standard'
+
+@description('Redis Enterprise / Azure Managed Redis SKU name. Allowed values align to Microsoft.Cache/redisEnterprise@2025-07-01.')
+@allowed([
+  'Enterprise_E1'
+  'Enterprise_E5'
+  'Enterprise_E10'
+  'Enterprise_E20'
+  'Enterprise_E50'
+  'Enterprise_E100'
+  'Enterprise_E200'
+  'Enterprise_E400'
+  'EnterpriseFlash_F300'
+  'EnterpriseFlash_F700'
+  'EnterpriseFlash_F1500'
+  'Balanced_B0'
+  'Balanced_B1'
+  'Balanced_B3'
+  'Balanced_B5'
+  'Balanced_B10'
+  'Balanced_B20'
+  'Balanced_B50'
+  'Balanced_B100'
+  'Balanced_B150'
+  'Balanced_B250'
+  'Balanced_B350'
+  'Balanced_B500'
+  'Balanced_B700'
+  'Balanced_B1000'
+  'MemoryOptimized_M10'
+  'MemoryOptimized_M20'
+  'MemoryOptimized_M50'
+  'MemoryOptimized_M100'
+  'MemoryOptimized_M150'
+  'MemoryOptimized_M250'
+  'MemoryOptimized_M350'
+  'MemoryOptimized_M500'
+  'MemoryOptimized_M700'
+  'MemoryOptimized_M1000'
+  'MemoryOptimized_M1500'
+  'MemoryOptimized_M2000'
+  'ComputeOptimized_X3'
+  'ComputeOptimized_X5'
+  'ComputeOptimized_X10'
+  'ComputeOptimized_X20'
+  'ComputeOptimized_X50'
+  'ComputeOptimized_X100'
+  'ComputeOptimized_X150'
+  'ComputeOptimized_X250'
+  'ComputeOptimized_X350'
+  'ComputeOptimized_X500'
+  'ComputeOptimized_X700'
+  'FlashOptimized_A250'
+  'FlashOptimized_A500'
+  'FlashOptimized_A700'
+  'FlashOptimized_A1000'
+  'FlashOptimized_A1500'
+  'FlashOptimized_A2000'
+  'FlashOptimized_A4500'
+])
+param redisSkuName string = 'Balanced_B10'
+
+@description('Redis Enterprise cluster capacity. Only used for Enterprise_* and EnterpriseFlash_* SKUs. Valid values are (2, 4, 6, ...) for Enterprise SKUs and (3, 9, 15, ...) for EnterpriseFlash SKUs.')
+param redisSkuCapacity int = 2
+
+@description('Minimum TLS version for Redis connections.')
+param redisMinimumTlsVersion string = '1.2'
 
 //
 // ACCELERATOR SPECIFIC PARAMETERS - Additional parameters for the solution (should not be modified without careful consideration)
@@ -329,6 +450,18 @@ param aiFoundryInstances array = [
 ]
 
 @description('AI Foundry model deployments configuration - configure model deployments for Foundry instances.')
+@metadata({
+  example: '''
+  Each model object should have:
+  - name: Model name (required) - e.g., 'gpt-4o', 'DeepSeek-R1'
+  - publisher: Publisher/format identifier, e.g., 'OpenAI', 'DeepSeek', 'Microsoft' (used as modelFormat in backend config)
+  - version: Version of the model
+  - sku: SKU name for the deployment, e.g., 'GlobalStandard', 'Standard'
+  - capacity: Capacity/TPM quota
+  - retirementDate: (Optional) Retirement date for the model in YYYY-MM-DD format
+  - aiserviceIndex: (Optional) Index of the AI Foundry instance to deploy to. Leave empty to deploy to all instances
+  '''
+})
 // Leaving 'aiserviceIndex' empty or omitted means this model deployment will be created for all AI Foundry resources in 'aiFoundryInstances', 
 // Adding 'aiserviceIndex' with a numeric value (0, 1, etc.) means that the model will be deployed only to that specific instance by index
 // The aiservice field will be automatically populated based on aiserviceIndex and the generated foundry resource names
@@ -339,6 +472,7 @@ param aiFoundryModelsConfig array = [
     version: '2024-07-18'
     sku: 'GlobalStandard'
     capacity: 10
+    retirementDate: '2026-09-30'
     aiserviceIndex: 0
   }
   {
@@ -347,6 +481,7 @@ param aiFoundryModelsConfig array = [
     version: '2024-11-20'
     sku: 'GlobalStandard'
     capacity: 10
+    retirementDate: '2026-09-30'
     aiserviceIndex: 0
   }
   {
@@ -355,6 +490,7 @@ param aiFoundryModelsConfig array = [
     version: '1'
     sku: 'GlobalStandard'
     capacity: 1
+    retirementDate: '2099-12-30'
     aiserviceIndex: 0
   }
   {
@@ -363,6 +499,16 @@ param aiFoundryModelsConfig array = [
     version: '3'
     sku: 'GlobalStandard'
     capacity: 1
+    retirementDate: '2099-12-30'
+    aiserviceIndex: 0
+  }
+  {
+    name: 'text-embedding-3-large'
+    publisher: 'OpenAI'
+    version: '1'
+    sku: 'GlobalStandard'
+    capacity: 100
+    retirementDate: '2027-04-14'
     aiserviceIndex: 0
   }
   {
@@ -371,17 +517,23 @@ param aiFoundryModelsConfig array = [
     version: '2025-08-07'
     sku: 'GlobalStandard'
     capacity: 10
+    retirementDate: '2027-02-05'
     aiserviceIndex: 1
   }
+
   {
-    name: 'DeepSeek-R1'
-    publisher: 'DeepSeek'
+    name: 'text-embedding-3-large'
+    publisher: 'OpenAI'
     version: '1'
     sku: 'GlobalStandard'
-    capacity: 1
+    capacity: 100
+    retirementDate: '2027-04-14'
     aiserviceIndex: 1
   }
 ]
+
+@description('Name of the text embedding model deployment in the primary Microsoft Foundry to be used for APIM semantic caching.')
+param primaryFoundryEmbeddingModelName string = 'text-embedding-3-large'
 
 @description('Microsoft Entra ID tenant ID for authentication (only used when entraAuth is true).')
 param entraTenantId string = ''
@@ -407,9 +559,17 @@ var transformedAiFoundryModelsConfig = [for model in aiFoundryModelsConfig: unio
 })]
 
 // Group models by aiserviceIndex for backend configuration
+// Each model now includes full metadata: name, sku, capacity, modelFormat, modelVersion, retirementDate
 var modelsGroupedByInstance = [for (instance, i) in aiFoundryInstances: {
   instanceIndex: i
-  models: filter(map(aiFoundryModelsConfig, model => contains(model, 'aiserviceIndex') && model.aiserviceIndex == i ? model.name : ''), modelName => !empty(modelName))
+  models: filter(map(aiFoundryModelsConfig, model => contains(model, 'aiserviceIndex') && model.aiserviceIndex == i ? {
+    name: model.name
+    sku: model.sku
+    capacity: model.capacity
+    modelFormat: model.publisher
+    modelVersion: model.version
+    retirementDate: model.?retirementDate ?? ''
+  } : {}), m => !empty(m))
 }]
 
 /**
@@ -425,7 +585,13 @@ var modelsGroupedByInstance = [for (instance, i) in aiFoundryInstances: {
  * - backendType: 'ai-foundry' | 'azure-openai' | 'external'
  * - endpoint: Base URL of the LLM service
  * - authScheme: 'managedIdentity' | 'apiKey' | 'token'
- * - supportedModels: Array of model names (e.g., ['gpt-4', 'gpt-4-turbo'])
+ * - supportedModels: Array of model objects with:
+ *     - name: Model name (required)
+ *     - sku: SKU name for deployment (default: 'Standard')
+ *     - capacity: Capacity/TPM quota (default: 100)
+ *     - modelFormat: Model format identifier, e.g., 'OpenAI', 'DeepSeek', 'Microsoft' (default: 'OpenAI')
+ *     - modelVersion: Version of the model (default: '1')
+ *     - retirementDate: (Optional) Retirement date for the model in YYYY-MM-DD format
  * - priority: (Optional) 1-5, default 1 (lower = higher priority)
  * - weight: (Optional) 1-1000, default 100 (higher = more traffic)
  * 
@@ -440,7 +606,12 @@ var modelsGroupedByInstance = [for (instance, i) in aiFoundryInstances: {
     backendType: 'ai-foundry'
     endpoint: 'https://aif-REPLACE-0.services.ai.azure.com/models'
     authScheme: 'managedIdentity'
-    supportedModels: ['gpt-4o-mini', 'gpt-4o', 'DeepSeek-R1', 'Phi-4']
+    supportedModels: [
+      { name: 'gpt-4o-mini', sku: 'GlobalStandard', capacity: 100, modelFormat: 'OpenAI', modelVersion: '2024-07-18', retirementDate: '2026-09-30' }
+      { name: 'gpt-4o', sku: 'GlobalStandard', capacity: 100, modelFormat: 'OpenAI', modelVersion: '2024-11-20', retirementDate: '2026-09-30' }
+      { name: 'DeepSeek-R1', sku: 'GlobalStandard', capacity: 1, modelFormat: 'DeepSeek', modelVersion: '1', retirementDate: '2099-12-30' }
+      { name: 'Phi-4', sku: 'GlobalStandard', capacity: 1, modelFormat: 'Microsoft', modelVersion: '3', retirementDate: '2099-12-30' }
+    ]
     priority: 1
     weight: 100
   }
@@ -451,7 +622,10 @@ var modelsGroupedByInstance = [for (instance, i) in aiFoundryInstances: {
     backendType: 'ai-foundry'
     endpoint: 'https://aif-REPLACE-1.services.ai.azure.com/models'
     authScheme: 'managedIdentity'
-    supportedModels: ['gpt-5', 'DeepSeek-R1']
+    supportedModels: [
+      { name: 'gpt-5', sku: 'GlobalStandard', capacity: 100, modelFormat: 'OpenAI', modelVersion: '2025-08-07', retirementDate: '2027-02-05' }
+      { name: 'DeepSeek-R1', sku: 'GlobalStandard', capacity: 1, modelFormat: 'DeepSeek', modelVersion: '1', retirementDate: '2099-12-30' }
+    ]
     priority: 1
     weight: 100
   }
@@ -463,12 +637,15 @@ var modelsGroupedByInstance = [for (instance, i) in aiFoundryInstances: {
 var llmBackendConfig = [for (instance, i) in aiFoundryInstances: {
   backendId: !empty(instance.name) ? '${instance.name}-${i}' : 'aif-${resourceToken}-${i}'
   backendType: 'ai-foundry'
-  endpoint: 'https://${!empty(instance.name) ? instance.name : 'aif-${resourceToken}-${i}'}.services.ai.azure.com/models'
+  endpoint: 'https://${!empty(instance.name) ? instance.name : 'aif-${resourceToken}-${i}'}.cognitiveservices.azure.com/'
   authScheme: 'managedIdentity'
   supportedModels: modelsGroupedByInstance[i].models
   priority: 1
   weight: 100
 }]
+
+var primaryFoundryName = !empty(aiFoundryInstances[0].name) ? aiFoundryInstances[0].name : 'aif-${resourceToken}-0'
+var primaryFoundryEmbeddingsBackendUrl = 'https://${primaryFoundryName}.cognitiveservices.azure.com/openai/deployments/${primaryFoundryEmbeddingModelName}/embeddings'
 
 var openAiPrivateDnsZoneName = 'privatelink.openai.azure.com'
 var keyVaultPrivateDnsZoneName = 'privatelink.vaultcore.azure.net'
@@ -482,6 +659,14 @@ var storageQueuePrivateDnsZoneName = 'privatelink.queue.core.windows.net'
 var aiCogntiveServicesDnsZoneName = 'privatelink.cognitiveservices.azure.com'
 var apimV2SkuDnsZoneName = 'privatelink.azure-api.net'
 var aiServicesDnsZoneName = 'privatelink.services.ai.azure.com'
+var redisPrivateDnsZoneName = 'privatelink.redis.azure.net'
+
+// AI Foundry requires 3 DNS zones for full private endpoint support
+var aiFoundryDnsZoneNames = [
+  aiCogntiveServicesDnsZoneName     // privatelink.cognitiveservices.azure.com
+  openAiPrivateDnsZoneName          // privatelink.openai.azure.com
+  aiServicesDnsZoneName             // privatelink.services.ai.azure.com
+]
 
 // Extract existing DNS zone resource IDs from the parameter (for BYO network scenarios)
 // These are used when useExistingVnet is true and existingPrivateDnsZones is provided
@@ -496,6 +681,15 @@ var existingStorageQueueDnsZoneId = existingPrivateDnsZones.?storageQueue ?? ''
 var existingCognitiveServicesDnsZoneId = existingPrivateDnsZones.?cognitiveServices ?? ''
 var existingApimGatewayDnsZoneId = existingPrivateDnsZones.?apimGateway ?? ''
 var existingAiServicesDnsZoneId = existingPrivateDnsZones.?aiServices ?? ''
+var existingOpenAiDnsZoneId = existingPrivateDnsZones.?openai ?? ''
+var existingRedisDnsZoneId = existingPrivateDnsZones.?redis ?? ''
+
+// Existing DNS zone resource IDs for AI Foundry (for BYO network scenarios)
+var aiFoundryDnsZoneResourceIds = union(
+  !empty(existingCognitiveServicesDnsZoneId) ? [existingCognitiveServicesDnsZoneId] : [],
+  !empty(existingOpenAiDnsZoneId) ? [existingOpenAiDnsZoneId] : [],
+  !empty(existingAiServicesDnsZoneId) ? [existingAiServicesDnsZoneId] : []
+)
 
 // Determine if we're using explicit DNS zone resource IDs (new approach) vs legacy RG/Subscription lookup
 #disable-next-line no-unused-vars
@@ -514,6 +708,7 @@ var baseDnsZoneNames = [
   storageQueuePrivateDnsZoneName
   apimV2SkuDnsZoneName
   aiServicesDnsZoneName
+  redisPrivateDnsZoneName
 ]
 
 // Only include Azure Monitor DNS zone when Private Link Scope is enabled
@@ -610,8 +805,8 @@ module monitoring './modules/monitor/monitoring.bicep' = {
     existingLogAnalyticsSubscriptionId: !empty(existingLogAnalyticsSubscriptionId) ? existingLogAnalyticsSubscriptionId : subscription().subscriptionId
     apimApplicationInsightsName: !empty(apimApplicationInsightsName) ? apimApplicationInsightsName : '${abbrs.insightsComponents}apim-${resourceToken}'
     apimApplicationInsightsDashboardName: !empty(apimApplicationInsightsDashboardName) ? apimApplicationInsightsDashboardName : '${abbrs.portalDashboards}apim-${resourceToken}'
-    feedbackforgeApplicationInsightsName: 'feedbackforge'
-    feedbackforgeApplicationInsightsDashboardName: 'feedbackforge'
+    feedbackforgeApplicationInsightsName: 'feedbackforge-001'
+    feedbackforgeApplicationInsightsDashboardName: 'feedbackforge-dashboard-001'
     functionApplicationInsightsName: !empty(funcApplicationInsightsName) ? funcApplicationInsightsName : '${abbrs.insightsComponents}func-${resourceToken}'
     functionApplicationInsightsDashboardName: !empty(funcAplicationInsightsDashboardName) ? funcAplicationInsightsDashboardName : '${abbrs.portalDashboards}func-${resourceToken}'
     foundryApplicationInsightsName: !empty(foundryApplicationInsightsName) ? foundryApplicationInsightsName : '${abbrs.insightsComponents}aif-${resourceToken}'
@@ -678,6 +873,27 @@ module languageService 'modules/ai/cognitiveservices.bicep' = {
   }
 }
 
+module keyVault './modules/keyvault/keyvault.bicep' = {
+  name: 'key-vault'
+  scope: resourceGroup
+  params: {
+    keyVaultName: !empty(keyVaultName) ? keyVaultName : '${abbrs.keyVaultVaults}${resourceToken}'
+    location: location
+    tags: tags
+    skuName: keyVaultSkuName
+    publicNetworkAccess: keyVaultExternalNetworkAccess
+    vNetName: useExistingVnet ? vnetExisting.outputs.vnetName : vnet.outputs.vnetName
+    privateEndpointSubnetName: useExistingVnet ? vnetExisting.outputs.privateEndpointSubnetName : vnet.outputs.privateEndpointSubnetName
+    vNetRG: useExistingVnet ? vnetExisting.outputs.vnetRG : vnet.outputs.vnetRG
+    keyVaultPrivateEndpointName: !empty(keyVaultPrivateEndpointName) ? keyVaultPrivateEndpointName : '${abbrs.keyVaultVaults}pe-${resourceToken}'
+    keyVaultDnsZoneName: keyVaultPrivateDnsZoneName
+    dnsZoneRG: !useExistingVnet ? resourceGroup.name : dnsZoneRG
+    dnsSubscriptionId: !empty(dnsSubscriptionId) ? dnsSubscriptionId : subscription().subscriptionId
+    dnsZoneResourceId: existingKeyVaultDnsZoneId
+    apimPrincipalId: apimManagedIdentity.outputs.managedIdentityPrincipalId
+  }
+}
+
 module foundry 'modules/foundry/foundry.bicep' = if(enableAIFoundry) {
   name: 'ai-foundry'
   scope: resourceGroup
@@ -699,10 +915,13 @@ module foundry 'modules/foundry/foundry.bicep' = if(enableAIFoundry) {
     vNetRG: useExistingVnet ? vnetExisting.outputs.vnetRG : vnet.outputs.vnetRG
     privateEndpointSubnetName: useExistingVnet ? vnetExisting.outputs.privateEndpointSubnetName : vnet.outputs.privateEndpointSubnetName
     aiFoundryPrivateEndpointBaseName: !empty(aiFoundryPrivateEndpointName) ? aiFoundryPrivateEndpointName : '${abbrs.cognitiveServicesAccounts}foundry-pe-${resourceToken}'
-    aiServicesDnsZoneName: aiServicesDnsZoneName
+    aiServicesDnsZoneNames: aiFoundryDnsZoneNames
     dnsZoneRG: !useExistingVnet ? resourceGroup.name : dnsZoneRG
     dnsSubscriptionId: !empty(dnsSubscriptionId) ? dnsSubscriptionId : subscription().subscriptionId
-    dnsZoneResourceId: existingAiServicesDnsZoneId
+    dnsZoneResourceIds: aiFoundryDnsZoneResourceIds
+    // Key Vault connection parameters
+    keyVaultId: keyVault.outputs.keyVaultId
+    keyVaultUri: keyVault.outputs.keyVaultUri
   }
 }
 
@@ -726,11 +945,34 @@ module eventHub './modules/event-hub/event-hub.bicep' = {
   }
 }
 
+module managedRedis './modules/redis/redis.bicep' = if (enableManagedRedis) {
+  name: 'managed-redis'
+  scope: resourceGroup
+  params: {
+    name: !empty(redisCacheName) ? redisCacheName : '${abbrs.cacheRedis}${resourceToken}'
+    location: location
+    tags: tags
+    skuName: redisSkuName
+    skuCapacity: redisSkuCapacity
+    publicNetworkAccess: redisPublicNetworkAccess
+    minimumTlsVersion: redisMinimumTlsVersion
+    usePrivateEndpoint: true
+    redisPrivateEndpointName: !empty(redisPrivateEndpointName) ? redisPrivateEndpointName : '${abbrs.cacheRedis}pe-${resourceToken}'
+    vNetName: useExistingVnet ? vnetExisting.outputs.vnetName : vnet.outputs.vnetName
+    privateEndpointSubnetName: useExistingVnet ? vnetExisting.outputs.privateEndpointSubnetName : vnet.outputs.privateEndpointSubnetName
+    vNetRG: useExistingVnet ? vnetExisting.outputs.vnetRG : vnet.outputs.vnetRG
+    redisDnsZoneName: redisPrivateDnsZoneName
+    dnsZoneRG: !useExistingVnet ? resourceGroup.name : dnsZoneRG
+    dnsSubscriptionId: !empty(dnsSubscriptionId) ? dnsSubscriptionId : subscription().subscriptionId
+    dnsZoneResourceId: existingRedisDnsZoneId
+  }
+}
+
 module apim './modules/apim/apim.bicep' = {
   name: 'apim'
   scope: resourceGroup
   params: {
-    name: !empty(apimServiceName) ? apimServiceName : '${abbrs.apiManagementService}${resourceToken}'
+    name: !empty(apimServiceName) ? apimServiceName : '${abbrs.apiManagementService}${resourceToken}001'
     location: location
     tags: tags
     applicationInsightsName: monitoring.outputs.apimApplicationInsightsName
@@ -754,6 +996,11 @@ module apim './modules/apim/apim.bicep' = {
     enableAzureAISearch: enableAzureAISearch
     aiSearchInstances: aiSearchInstances
     llmBackendConfig: llmBackendConfig
+    enableRedisCache: enableManagedRedis
+    redisCacheConnectionString: enableManagedRedis ? managedRedis.outputs.redisCacheConnectionString : ''
+    redisCacheResourceId: enableManagedRedis ? managedRedis.outputs.redisResourceId : ''
+    enableEmbeddingsBackend: enableManagedRedis && enableAIFoundry
+    embeddingsBackendUrl: enableManagedRedis && enableAIFoundry ? primaryFoundryEmbeddingsBackendUrl : ''
     sku: apimSku
     skuCount: apimSkuUnits
     usePrivateEndpoint: apimV2UsePrivateEndpoint
@@ -764,8 +1011,11 @@ module apim './modules/apim/apim.bicep' = {
     dnsSubscriptionId: !empty(dnsSubscriptionId) ? dnsSubscriptionId : subscription().subscriptionId
     dnsZoneResourceId: existingApimGatewayDnsZoneId
     isMCPSampleDeployed: true
-    apiCenterServiceName: apiCenter.outputs.name
-    apiCenterWorkspaceName: apiCenter.outputs.defaultWorkspaceName
+    enableAPICenter: enableAPICenter
+    apiCenterServiceName: enableAPICenter ? apiCenter.outputs.name : ''
+    apiCenterWorkspaceName: enableAPICenter ? apiCenter.outputs.defaultWorkspaceName : 'default'
+    azureMonitorLogSettings: azureMonitorLogSettings
+    appInsightsLogSettings: appInsightsLogSettings
 
   }
 }
@@ -790,14 +1040,14 @@ module cosmosDb './modules/cosmos-db/cosmos-db.bicep' = {
   }
 }
 
-module feedbackdorgeCosmosDb './modules/cosmos-db/feedbackforge-cosmos-db.bicep' = {
-  name: 'feedbackforge-db'
-  scope: resourceGroup
-  params: {
-    databaseAccounts_feedbackforge_db_name: 'feedbackforge-db'
-    location: location
-  }
-}
+// module feedbackdorgeCosmosDb './modules/cosmos-db/feedbackforge-cosmos-db.bicep' = {
+//   name: 'feedbackforge-db'
+//   scope: resourceGroup
+//   params: {
+//     databaseAccounts_feedbackforge_db_name: 'feedbackforge-db'
+//     location: location
+//   }
+// }
 
 module storageAccount './modules/functionapp/storageaccount.bicep' = {
   name: 'storage'
@@ -863,96 +1113,111 @@ module apiCenter './modules/apic/apic.bicep' = if(enableAPICenter) {
   name: 'api-center'
   scope: resourceGroup
   params: {
-    apicServiceName: !empty(apicServiceName) ? apicServiceName : '${abbrs.apiCenterService}${resourceToken}'
+    apicServiceName: !empty(apicServiceName) ? apicServiceName : '${abbrs.apiCenterService}${resourceToken}004'
     apicsku: apicSku
-    location: location
+    location: !empty(apicLocation) ? apicLocation : location
     tags: tags
   }
 }
 
-module feedbackkforge_env './modules/aca/feedbackforge-env.bicep' = {
-  name: 'feedbackforge-env-dev'
+// Grant AI Foundry resources access to Key Vault (deployed after both Key Vault and Foundry)
+module keyVaultFoundryRbac './modules/keyvault/keyvault-rbac.bicep' = if(enableAIFoundry) {
+  name: 'key-vault-foundry-rbac'
   scope: resourceGroup
   params: {
-    managedEnvironments_feedackforge_env_prod_name: 'feedbackforge-env-dev'
-    location: location
+    keyVaultName: keyVault.outputs.keyVaultName
+    aiFoundryPrincipalIds: foundry.outputs.aiFoundryPrincipalIds
   }
+  dependsOn: [
+    keyVault
+    foundry
+  ]
 }
+// module feedbackkforge_env './modules/aca/feedbackforge-env.bicep' = {
+//   name: 'feedbackforge-env-dev'
+//   scope: resourceGroup
+//   params: {
+//     managedEnvironments_feedackforge_env_prod_name: 'feedbackforge-env-dev'
+//     location: location
+//   }
+// }
 
-module feedbackkforge_backend './modules/aca/feedbackforge-backend.bicep' = {
-  name: 'feedbackforge-backend'
-  scope: resourceGroup
-  params: {
-    containerapps_feedbackforge_backend_name: 'feedbackforge-backend'
-    location: location
-    acr: 'feedbackforgeacr'
-    subscription: subscription().id
-    aca_environment: 'feedbackforge-env-dev'
-  }
-}
+// module feedbackkforge_backend './modules/aca/feedbackforge-backend.bicep' = {
+//   name: 'feedbackforge-backend'
+//   scope: resourceGroup
+//   params: {
+//     containerapps_feedbackforge_backend_name: 'feedbackforge-backend'
+//     location: location
+//     acr: 'feedbackforgeacr'
+//     subscription: subscription().id
+//     aca_environment: 'feedbackforge-env-dev'
+//   }
+// }
 
-module feedbackkforge_dashboard './modules/aca/feedbackforge-dashboard.bicep' = {
-  name: 'feedbackforge-dashboards'
-  scope: resourceGroup
-  params: {
-    containerapps_feedbackforge_dashboard_name: 'feedbackforge-dashboard'
-    location: location
-    acr: 'feedbackforgeacr'
-    subscription: subscription().id
-    aca_environment: 'feedbackforge-env-dev'
-  }
-}
+// module feedbackkforge_dashboard './modules/aca/feedbackforge-dashboard.bicep' = {
+//   name: 'feedbackforge-dashboards'
+//   scope: resourceGroup
+//   params: {
+//     containerapps_feedbackforge_dashboard_name: 'feedbackforge-dashboard'
+//     location: location
+//     acr: 'feedbackforgeacr'
+//     subscription: subscription().id
+//     aca_environment: 'feedbackforge-env-dev'
+//   }
+// }
 
-module feedbackkforge_faqs './modules/aca/feedbackforge-faqs.bicep' = {
-  name: 'feedbackforge-faqs'
-  scope: resourceGroup
-  params: {
-    containerapps_feedbackforge_faqs_name: 'feedbackforge-faqs'
-    location: location
-    acr: 'feedbackforgeacr'
-    subscription: subscription().id
-    aca_environment: 'feedbackforge-env-dev'
-  }
-}
+// module feedbackkforge_faqs './modules/aca/feedbackforge-faqs.bicep' = {
+//   name: 'feedbackforge-faqs'
+//   scope: resourceGroup
+//   params: {
+//     containerapps_feedbackforge_faqs_name: 'feedbackforge-faqs'
+//     location: location
+//     acr: 'feedbackforgeacr'
+//     subscription: subscription().id
+//     aca_environment: 'feedbackforge-env-dev'
+//   }
+// }
 
-module acr './modules/acr/acr.bicep' = {
-  name: 'feedbackforge-acr'
-  scope: resourceGroup
-  params: {
-    registries_feedbackforgeacr_name: 'feedbackforgeacr'
-    location: location
-  }
-}
+// module acr './modules/acr/acr.bicep' = {
+//   name: 'feedbackforge-acr'
+//   scope: resourceGroup
+//   params: {
+//     registries_feedbackforgeacr_name: 'feedbackforgeacr'
+//     location: location
+//   }
+// }
 
-module redis './modules/redis/redis.bicep' = {
-  name: 'feedbackforge-semantic-cache'
-  scope: resourceGroup
-  params: {
-    redisEnterprise_feedbackforge_cache_name: 'feedbackforge-cache'
-    location: location
-  }
-}
+// module redis './modules/redis/redis.bicep' = {
+//   name: 'feedbackforge-semantic-cache'
+//   scope: resourceGroup
+//   params: {
+//     redisEnterprise_feedbackforge_cache_name: 'feedbackforge-cache'
+//     location: location
+//   }
+// }
 
-module feedbackforge_redis './modules/redis/feedbackforge-redis.bicep' = {
-  name: 'feedbackforge-cache'
-  scope: resourceGroup
-  params: {
-    redisEnterprise_feedbackforge_cache_name: 'feedbackforge-cache'
-    location: location
-  }
-}
+// module feedbackforge_redis './modules/redis/feedbackforge-redis.bicep' = {
+//   name: 'feedbackforge-cache'
+//   scope: resourceGroup
+//   params: {
+//     redisEnterprise_feedbackforge_cache_name: 'feedbackforge-cache'
+//     location: location
+//   }
+// }
 
-module search './modules/search/search.bicep' = {
-  name: 'feedbackforge-search'
-  scope: resourceGroup
-  params: {
-    searchServices_feedbackforge_search_name: 'feedbackforge-search'
-    location: location
-  }
-}
+// module search './modules/search/search.bicep' = {
+//   name: 'feedbackforge-search'
+//   scope: resourceGroup
+//   params: {
+//     searchServices_feedbackforge_search_name: 'feedbackforge-search'
+//     location: location
+//   }
+// }
 
 output APIM_NAME string = apim.outputs.apimName
 output APIM_AOI_PATH string = apim.outputs.apimOpenaiApiPath
 output APIM_GATEWAY_URL string = apim.outputs.apimGatewayUrl
 output AI_FOUNDRY_SERVICES array = enableAIFoundry ? foundry!.outputs.extendedAIServicesConfig : []
 output LLM_BACKEND_CONFIG array = llmBackendConfig
+output KEY_VAULT_NAME string = keyVault.outputs.keyVaultName
+output KEY_VAULT_URI string = keyVault.outputs.keyVaultUri

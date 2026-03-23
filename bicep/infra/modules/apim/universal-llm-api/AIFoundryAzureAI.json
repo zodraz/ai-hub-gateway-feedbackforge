@@ -21,11 +21,8 @@
     "/deployments": {
       "get": {
         "operationId": "deployments",
-        "description": "Get deployments for Azure OpenAI resource for AI Foundry Integration",
+        "description": "Get deployments for Azure OpenAI resource for Microsoft Foundry Integration",
         "parameters": [
-          {
-            "$ref": "#/components/parameters/Azure.Core.Foundations.ApiVersionParameter"
-          }
         ],
         "responses": {
           "200": {
@@ -69,14 +66,32 @@
         "summary": "Deployments"
       }
     },
+    "/deployments/{deployment-id}": {
+        "get": {
+            "summary": "Get deployment by name",
+            "operationId": "deployment-by-name",
+            "description": "Get deployment details by deployment name for LLM resource for Microsoft Foundry Integration",
+            "parameters": [{
+                "name": "deployment-id",
+                "in": "path",
+                "required": true,
+                "schema": {
+                    "enum": [""],
+                    "type": ""
+                }
+            }],
+            "responses": {
+                "200": {
+                    "description": ""
+                }
+            }
+        }
+    },
     "/chat/completions": {
       "post": {
         "operationId": "getChatCompletions",
         "description": "Gets chat completions for the provided chat messages.\nCompletions support a wide variety of tasks and generate text that continues from or \"completes\"\nprovided prompt data. The method makes a REST API call to the `/chat/completions` route\non the given endpoint.",
         "parameters": [
-          {
-            "$ref": "#/components/parameters/Azure.Core.Foundations.ApiVersionParameter"
-          },
           {
             "name": "extra-parameters",
             "in": "header",
@@ -151,9 +166,6 @@
         "description": "Return the embedding vectors for given text prompts.\nThe method makes a REST API call to the `/embeddings` route on the given endpoint.",
         "parameters": [
           {
-            "$ref": "#/components/parameters/Azure.Core.Foundations.ApiVersionParameter"
-          },
-          {
             "name": "extra-parameters",
             "in": "header",
             "required": false,
@@ -202,7 +214,7 @@
                 "$ref": "#/components/schemas/EmbeddingsOptions"
               },
               "example": {
-                "model": "text-embedding-ada-002",
+                "model": "text-embedding-3-large",
                 "input": "How are you?"
               }
             }
@@ -217,9 +229,6 @@
         "operationId": "getImageEmbeddings",
         "description": "Return the embedding vectors for given images.\nThe method makes a REST API call to the `/images/embeddings` route on the given endpoint.",
         "parameters": [
-          {
-            "$ref": "#/components/parameters/Azure.Core.Foundations.ApiVersionParameter"
-          },
           {
             "name": "extra-parameters",
             "in": "header",
@@ -281,9 +290,6 @@
         "description": "Generates an image based on a text or image prompt.\nThe method makes a REST API call to the `/images/generations` route on the given endpoint.",
         "parameters": [
           {
-            "$ref": "#/components/parameters/Azure.Core.Foundations.ApiVersionParameter"
-          },
-          {
             "name": "extra-parameters",
             "in": "header",
             "required": false,
@@ -342,9 +348,6 @@
         "operationId": "getModelInfo",
         "description": "Returns information about the AI model deployed.\nThe method makes a REST API call to the `/info` route on the given endpoint.\nThis method will only work when using Serverless API, Managed Compute, or Model .\ninference endpoint. Azure OpenAI endpoints don't support i.",
         "parameters": [
-          {
-            "$ref": "#/components/parameters/Azure.Core.Foundations.ApiVersionParameter"
-          },
           {
             "name": "model",
             "in": "query",
@@ -409,7 +412,7 @@
       "Azure.Core.Foundations.ApiVersionParameter": {
         "name": "api-version",
         "in": "query",
-        "required": true,
+        "required": false,
         "description": "The API version to use for this operation.",
         "schema": {
           "type": "string",

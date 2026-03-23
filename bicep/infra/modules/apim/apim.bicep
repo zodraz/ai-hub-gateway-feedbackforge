@@ -55,6 +55,7 @@ param apimV2PublicNetworkAccess bool = true
 param dnsZoneResourceId string = ''
 
 // API Center Integration
+param enableAPICenter bool = true
 param apiCenterServiceName string
 param apiCenterWorkspaceName string = 'default'
 param apiCenterMCPEnvironment string = 'mcp-dev'
@@ -83,6 +84,51 @@ param isMCPSampleDeployed bool = false
 @description('Configuration array for LLM backends supporting multiple providers and models')
 param llmBackendConfig array = []
 
+@description('Enable APIM cache configuration backed by Azure Managed Redis')
+param enableRedisCache bool = false
+
+@secure()
+@description('Runtime connection string to the Azure Managed Redis instance (used for APIM caches).')
+param redisCacheConnectionString string = ''
+
+@description('Resource ID of the Azure Managed Redis instance (optional, used for traceability)')
+param redisCacheResourceId string = ''
+
+@description('APIM cache entity name for the Redis-backed cache')
+param apimRedisCacheName string = 'redis-cache'
+
+@description('Azure Monitor diagnostic log settings for inference APIs (frontend/backend request/response headers & body bytes, and LLM log settings).')
+param azureMonitorLogSettings object = {
+  frontend: {
+    request:  { headers: [], body: { bytes: 0 } }
+    response: { headers: [], body: { bytes: 0 } }
+  }
+  backend: {
+    request:  { headers: [], body: { bytes: 0 } }
+    response: { headers: [], body: { bytes: 0 } }
+  }
+  largeLanguageModel: {
+    logs: 'enabled'
+    requests:  { messages: 'all', maxSizeInBytes: 262144 }
+    responses: { messages: 'all', maxSizeInBytes: 262144 }
+  }
+}
+
+@description('Application Insights diagnostic log settings for inference APIs (headers to capture and body bytes).')
+param appInsightsLogSettings object = {
+  headers: [ 'Content-type', 'User-agent', 'x-ms-region', 'x-ratelimit-remaining-tokens', 'x-ratelimit-remaining-requests' ]
+  body: { bytes: 0 }
+}
+
+@description('Enable an APIM backend that targets the AI Foundry embeddings endpoint')
+param enableEmbeddingsBackend bool = false
+
+@description('URL for the AI Foundry embeddings endpoint (should be /models/embeddings on the primary Foundry resource)')
+param embeddingsBackendUrl string = ''
+
+@description('APIM backend ID for the embeddings backend')
+param embeddingsBackendId string = 'foundry-embeddings'
+
 var apimPublicNetworkAccess = apimV2PublicNetworkAccess ? 'Enabled' : 'Disabled'
 
 var openAiApiBackendId = 'openai-backend'
@@ -107,22 +153,6 @@ resource applicationInsights 'Microsoft.Insights/components@2020-02-02' existing
 resource managedIdentity 'Microsoft.ManagedIdentity/userAssignedIdentities@2018-11-30' existing = {
   name: managedIdentityName
 }
-
-// resource eventHub 'Microsoft.EventHub/namespaces/eventhubs@2023-01-01-preview' existing = {
-//   name: eventHubName
-// }
-
-// resource eventHubPII 'Microsoft.EventHub/namespaces/eventhubs@2023-01-01-preview' existing = {
-//   name: eventHubPIIName
-// }
-
-// resource contentSafetyService 'Microsoft.CognitiveServices/accounts@2023-05-01' existing = {
-//   name: contentSafetyServiceName
-// }
-
-// resource aiLanguageService 'Microsoft.CognitiveServices/accounts@2023-05-01' existing = {
-//   name: aiLanguageServiceName
-// }
 
 resource apimService 'Microsoft.ApiManagement/service@2024-05-01' = {
   name: name
@@ -207,30 +237,6 @@ module apimAiSearchIndexApi './api.bicep' = if (enableAzureAISearch) {
     policyFragments
   ]
 }
-
-// module apimAiSearchServiceApi './api.bicep' = if (enableAzureAISearch) {
-//   name: 'azure-ai-search-service-api'
-//   params: {
-//     serviceName: apimService.name
-//     apiName: 'azure-ai-search-service-api'
-//     path: 'search/service'
-//     apiRevision: '1'
-//     apiDispalyName: 'Azure AI Search Service API (service administration)'
-//     subscriptionRequired: entraAuth ? false:true
-//     subscriptionKeyName: 'api-key'
-//     openApiSpecification: loadTextContent('./ai-search-api/Azure AI Search Service API.openapi.yaml')
-//     apiDescription: 'Azure AI Search Index Client APIs'
-//     policyDocument: loadTextContent('./policies/ai-search-service-api-policy.xml')
-//     enableAPIDeployment: true
-//   }
-//   dependsOn: [
-//     aadAuthPolicyFragment
-//     validateRoutesPolicyFragment
-//     backendRoutingPolicyFragment
-//     aiUsagePolicyFragment
-//     throttlingEventsPolicyFragment
-//   ]
-// }
 
 module apimOpenAIRealTimetApi './api.bicep' = if (enableOpenAIRealtime) {
   name: 'openai-realtime-ws-api'
@@ -332,6 +338,7 @@ module llmBackendPools './llm-backend-pools.bicep' = {
  * Dynamic LLM Policy Fragments
  * Generates policy fragments with backend pool configurations for routing logic
  * Updates set-backend-pools and set-backend-authorization fragments dynamically
+ * Also generates get-available-models fragment with model metadata
  */
 module llmPolicyFragments './llm-policy-fragments.bicep' =  {
   name: 'llm-policy-fragments'
@@ -339,6 +346,37 @@ module llmPolicyFragments './llm-policy-fragments.bicep' =  {
     apimServiceName: apimService.name
     policyFragmentConfig: llmBackendPools.outputs.policyFragmentConfig
     managedIdentityClientId: managedIdentity.properties.clientId
+    llmBackendConfig: llmBackendConfig
+  }
+}
+
+resource redisCache 'Microsoft.ApiManagement/service/caches@2024-06-01-preview' = if (enableRedisCache) {
+  name: apimRedisCacheName
+  parent: apimService
+  properties: {
+    connectionString: redisCacheConnectionString
+    useFromLocation: 'default'
+    description: 'Azure Managed Redis cache for APIM Semantic Cache'
+  }
+}
+
+resource embeddingsBackend 'Microsoft.ApiManagement/service/backends@2024-06-01-preview' = if (enableEmbeddingsBackend) {
+  name: embeddingsBackendId
+  parent: apimService
+  properties: {
+    description: 'AI Foundry embeddings backend'
+    url: embeddingsBackendUrl
+    protocol: 'http'
+    credentials: {
+      managedIdentity: {
+        clientId: managedIdentity.properties.clientId
+        resource: 'https://cognitiveservices.azure.com'
+      }
+    }
+    tls: {
+      validateCertificateChain: true
+      validateCertificateName: true
+    }
   }
 }
 
@@ -354,6 +392,8 @@ module apiUniversalLLM './inference-api.bicep' = {
     allowSubscriptionKey: entraAuth ? false:true
     apimLoggerId: apimAzMonitorLogger.id
     policyXml: loadTextContent('./policies/universal-llm-api-policy-v2.xml')
+    azureMonitorLogSettings: azureMonitorLogSettings
+    appInsightsLogSettings: appInsightsLogSettings
   }
   dependsOn: [
     policyFragments
@@ -375,6 +415,8 @@ module apimOpenaiApi './inference-api.bicep' = {
     allowSubscriptionKey: entraAuth ? false:true
     apimLoggerId: apimAzMonitorLogger.id
     policyXml: loadTextContent('./policies/azure-open-ai-api-policy.xml')
+    azureMonitorLogSettings: azureMonitorLogSettings
+    appInsightsLogSettings: appInsightsLogSettings
   }
   dependsOn: [
     policyFragments
@@ -400,6 +442,29 @@ resource universalLlmDeploymentOperation 'Microsoft.ApiManagement/service/apis/o
   parent: universalLLMApi
 }
 
+resource universalLlmDeploymentByNameOperation 'Microsoft.ApiManagement/service/apis/operations@2022-08-01' existing = {
+  name: 'deployment-by-name'
+  parent: universalLLMApi
+}
+
+resource openAIApi 'Microsoft.ApiManagement/service/apis@2022-08-01' existing = {
+  name: 'azure-openai-api'
+  parent: apimService
+  dependsOn: [
+    apimOpenaiApi
+  ]
+}
+
+resource openAIDeploymentOperation 'Microsoft.ApiManagement/service/apis/operations@2022-08-01' existing = {
+  name: 'deployments'
+  parent: openAIApi
+}
+
+resource openAIDeploymentByNameOperation 'Microsoft.ApiManagement/service/apis/operations@2022-08-01' existing = {
+  name: 'deployment-by-name'
+  parent: openAIApi
+}
+
 resource universalLlmDeploymentOperationPolicy 'Microsoft.ApiManagement/service/apis/operations/policies@2022-08-01' = {
   name: 'policy'
   parent: universalLlmDeploymentOperation
@@ -409,190 +474,34 @@ resource universalLlmDeploymentOperationPolicy 'Microsoft.ApiManagement/service/
   }
 }
 
+resource universalLlmDeploymentByNameOperationPolicy 'Microsoft.ApiManagement/service/apis/operations/policies@2022-08-01' = {
+  name: 'policy'
+  parent: universalLlmDeploymentByNameOperation
+  properties: {
+    format: 'rawxml'
+    value: loadTextContent('./policies/universal-llm-api-deployment-by-name-policy.xml')
+  }
+}
+
+resource openAIDeploymentOperationPolicy 'Microsoft.ApiManagement/service/apis/operations/policies@2022-08-01' = {
+  name: 'policy'
+  parent: openAIDeploymentOperation
+  properties: {
+    format: 'rawxml'
+    value: loadTextContent('./policies/universal-llm-api-deployments-policy.xml')
+  }
+}
+
+resource openAIDeploymentByNameOperationPolicy 'Microsoft.ApiManagement/service/apis/operations/policies@2022-08-01' = {
+  name: 'policy'
+  parent: openAIDeploymentByNameOperation
+  properties: {
+    format: 'rawxml'
+    value: loadTextContent('./policies/universal-llm-api-deployment-by-name-policy.xml')
+  }
+}
+
 //////////// End of AI Foundry Integration Requirements /////////////
-
-// // Create AI-Retail product
-// resource retailProduct 'Microsoft.ApiManagement/service/products@2022-08-01' = {
-//   name: 'oai-retail-assistant'
-//   parent: apimService
-//   properties: {
-//     displayName: 'OAI-Retail-Assistant'
-//     description: 'Offering OpenAI services for the retail and e-commerce platforms assistant.'
-//     subscriptionRequired: true
-//     approvalRequired: true
-//     subscriptionsLimit: 200
-//     state: 'published'
-//     terms: 'By subscribing to this product, you agree to the terms and conditions.'
-//   }
-// }
-
-// resource retailProductOpenAIApi 'Microsoft.ApiManagement/service/products/apiLinks@2023-05-01-preview' = {
-//   name: 'retail-product-openai-api'
-//   parent: retailProduct
-//   properties: {
-//     apiId: apimOpenaiApi.outputs.apiId
-//   }
-// }
-
-// resource retailProductPolicy 'Microsoft.ApiManagement/service/products/policies@2022-08-01' =  {
-//   name: 'policy'
-//   parent: retailProduct
-//   properties: {
-//     value: loadTextContent('./policies/retail_product_policy.xml')
-//     format: 'rawxml'
-//   }
-//   dependsOn: [
-//     apimOpenaiApi
-//   ]
-// }
-
-// resource retailSubscription 'Microsoft.ApiManagement/service/subscriptions@2022-08-01' = {
-//   name: 'oai-retail-assistant-sub-01'
-//   parent: apimService
-//   properties: {
-//     displayName: 'AI-Retail-Internal-Subscription'
-//     state: 'active'
-//     scope: retailProduct.id
-//   }
-// }
-
-// // Create AI-HR product
-// resource hrProduct 'Microsoft.ApiManagement/service/products@2022-08-01' = {
-//   name: 'oai-hr-assistant'
-//   parent: apimService
-//   properties: {
-//     displayName: 'OAI-HR-Assistant'
-//     description: 'Offering OpenAI services for the internal HR platforms.'
-//     subscriptionRequired: true
-//     approvalRequired: true
-//     subscriptionsLimit: 200
-//     state: 'published'
-//     terms: 'By subscribing to this product, you agree to the terms and conditions.'
-//   }
-// }
-
-// resource hrProductOpenAIApi 'Microsoft.ApiManagement/service/products/apiLinks@2023-05-01-preview' = {
-//   name: 'hr-product-openai-api'
-//   parent: hrProduct
-//   properties: {
-//     apiId: apimOpenaiApi.outputs.apiId
-//   }
-// }
-
-// resource hrProductPolicy 'Microsoft.ApiManagement/service/products/policies@2022-08-01' =  {
-//   name: 'policy'
-//   parent: hrProduct
-//   properties: {
-//     value: loadTextContent('./policies/hr_product_policy.xml')
-//     format: 'rawxml'
-//   }
-//   dependsOn: [
-//     apimOpenaiApi
-//   ]
-// }
-
-// resource hrSubscription 'Microsoft.ApiManagement/service/subscriptions@2022-08-01' = {
-//   name: 'oai-hr-assistant-sub-01'
-//   parent: apimService
-//   properties: {
-//     displayName: 'OAI-HR-Assistant-Sub-01'
-//     state: 'active'
-//     scope: hrProduct.id
-//   }
-// }
-
-// // HR PII Product
-// resource hrPIIProduct 'Microsoft.ApiManagement/service/products@2022-08-01' = {
-//   name: 'oai-hr-pii-assistant'
-//   parent: apimService
-//   properties: {
-//     displayName: 'OAI-HR-PII-Assistant'
-//     description: 'Offering OpenAI services for the internal HR platforms with PII anonymization processing.'
-//     subscriptionRequired: true
-//     approvalRequired: true
-//     subscriptionsLimit: 200
-//     state: 'published'
-//     terms: 'By subscribing to this product, you agree to the terms and conditions.'
-//   }
-//   dependsOn: [
-//     policyFragments
-//     ehUsageLogger
-//     ehPIIUsageLogger
-//     contentSafetyBackend
-//   ]
-// }
-
-// resource hrPIIProductOpenAIApi 'Microsoft.ApiManagement/service/products/apiLinks@2023-05-01-preview' = {
-//   name: 'hr-pii-product-openai-api'
-//   parent: hrPIIProduct
-//   properties: {
-//     apiId: apimOpenaiApi.outputs.apiId
-//   }
-// }
-
-// resource hrPIIProductPolicy 'Microsoft.ApiManagement/service/products/policies@2022-08-01' =  {
-//   name: 'policy'
-//   parent: hrPIIProduct
-//   properties: {
-//     value: loadTextContent('./policies/hr_pii_product_policy.xml')
-//     format: 'rawxml'
-//   }
-//   dependsOn: [
-//     apimOpenaiApi
-//   ]
-// }
-
-// resource hrPIISubscription 'Microsoft.ApiManagement/service/subscriptions@2022-08-01' = {
-//   name: 'oai-hr-pii-assistant-sub-01'
-//   parent: apimService
-//   properties: {
-//     displayName: 'OAI-HR-PII-Assistant-Sub-01'
-//     state: 'active'
-//     scope: hrPIIProduct.id
-//   }
-// }
-
-// // Create Search-HR product
-// resource searchHRProduct 'Microsoft.ApiManagement/service/products@2022-08-01' = if(enableAzureAISearch) {
-//   name: 'src-hr-assistant'
-//   parent: apimService
-//   properties: {
-//     displayName: 'SRC-HR-Assistant'
-//     description: 'Offering AI Search services for the HR systems.'
-//     subscriptionRequired: true
-//     approvalRequired: true
-//     subscriptionsLimit: 200
-//     state: 'published'
-//     terms: 'By subscribing to this product, you agree to the terms and conditions.'
-//   }
-// }
-
-// resource searchHRProductAISearchApi 'Microsoft.ApiManagement/service/products/apiLinks@2023-05-01-preview' = if (enableAzureAISearch) {
-//   name: 'src-hr-product-ai-search-api'
-//   parent: searchHRProduct
-//   properties: {
-//     apiId: apimAiSearchIndexApi.outputs.id
-//   }
-// }
-
-// resource searchHRProductProductPolicy 'Microsoft.ApiManagement/service/products/policies@2022-08-01' =  if (enableAzureAISearch) {
-//   name: 'policy'
-//   parent: searchHRProduct
-//   properties: {
-//     value: loadTextContent('./policies/search_hr_product_policy.xml')
-//     format: 'rawxml'
-//   }
-// }
-
-// resource searchHRSubscription 'Microsoft.ApiManagement/service/subscriptions@2022-08-01' = if (enableAzureAISearch) {
-//   name: 'src-hr-assistant-sub-01'
-//   parent: apimService
-//   properties: {
-//     displayName: 'SRC-HR-Assistant-Sub-01'
-//     state: 'active'
-//     scope: searchHRProduct.id
-//   }
-// }
 
 resource aiSearchBackends 'Microsoft.ApiManagement/service/backends@2022-08-01' = [for (aiSearchInstance, i) in aiSearchInstances: if(enableAzureAISearch) {
   name: aiSearchInstance.name
@@ -839,29 +748,6 @@ resource apimDiagnosticSettings 'Microsoft.Insights/diagnosticSettings@2021-05-0
   }
 }
 
-// resource apimRetailDevUser 'Microsoft.ApiManagement/service/users@2022-08-01' = {
-//   parent: apimService
-//   name: 'ai-retail-dev-user'
-//   properties: {
-//     firstName: 'Retail AI'
-//     lastName: 'Developer'
-//     email: 'myuser@example.com'
-//     state: 'active'
-//   }
-// }
-
-// resource apimRetailDevUserSubscription 'Microsoft.ApiManagement/service/subscriptions@2022-08-01' = {
-//   parent: apimService
-//   name: 'retail-ai-dev-user-subscription'
-//   properties: {
-//     displayName: 'Retail AI Dev User Subscription'
-//     ownerId: '/users/${apimRetailDevUser.id}'
-//     state: 'active'
-//     allowTracing: true
-//     scope: '/products/${retailProduct.id}'
-//   }
-// }
-
 // Sample MCP resources
 module weatherAPI './api.bicep' = if (isMCPSampleDeployed) {
   name: 'weather-api'
@@ -897,6 +783,7 @@ module weatherMCP './mcp-from-api.bicep' = if (isMCPSampleDeployed) {
   }
   dependsOn: [
     weatherAPI
+    apimLogger
   ]
 }
 
@@ -914,6 +801,7 @@ module microsoftLearnMCPServer 'mcp-existing.bicep' = if (isMCPSampleDeployed) {
     mcpPolicyXml: ''
   }
   dependsOn: [
+    apimLogger
   ]
 }
 
@@ -928,7 +816,7 @@ var weatherMCPCustomProperties = {
   Type: 'AI Gateway'
   Icon: 'https://cdn-icons-png.flaticon.com/512/1163/1163661.png'
 }
-module weatherMCPApiCenter './api-center-onboarding.bicep' = if (isMCPSampleDeployed) {
+module weatherMCPApiCenter './api-center-onboarding.bicep' = if (isMCPSampleDeployed && enableAPICenter) {
   name: 'weather-mcp-api-center'
   params: {
     apicServiceName: apiCenterServiceName
@@ -961,7 +849,7 @@ var microsoftLearnMCPProperties = {
   Type: 'Remote'
   Icon: 'https://learn.microsoft.com/media/logos/logo-ms-social.png'
 }
-module microsoftLearnMCPApiCenter './api-center-onboarding.bicep' = if (isMCPSampleDeployed) {
+module microsoftLearnMCPApiCenter './api-center-onboarding.bicep' = if (isMCPSampleDeployed && enableAPICenter) {
   name: 'ms-learn-mcp-api-center'
   params: {
     apicServiceName: apiCenterServiceName
@@ -998,7 +886,7 @@ var openAIApiCustomProperties = {
   Type: 'AI Service'
   Icon: 'https://cdn.openai.com/API/logo-assets/openai-logo.svg'
 }
-module openAIApiCenter './api-center-onboarding.bicep' = {
+module openAIApiCenter './api-center-onboarding.bicep' = if (enableAPICenter) {
   name: 'openai-api-center'
   params: {
     apicServiceName: apiCenterServiceName
@@ -1031,7 +919,7 @@ var aiSearchCustomProperties = {
   Type: 'AI Service'
   Icon: 'https://learn.microsoft.com/media/logos/logo-ms-social.png'
 }
-module aiSearchApiCenter './api-center-onboarding.bicep' = if (enableAzureAISearch) {
+module aiSearchApiCenter './api-center-onboarding.bicep' = if (enableAzureAISearch && enableAPICenter) {
   name: 'ai-search-api-center'
   params: {
     apicServiceName: apiCenterServiceName
@@ -1064,7 +952,7 @@ var aiModelInferenceCustomProperties = {
   Type: 'AI Service'
   Icon: 'https://learn.microsoft.com/media/logos/logo-ms-social.png'
 }
-module aiModelInferenceApiCenter './api-center-onboarding.bicep' = if (enableAIModelInference) {
+module aiModelInferenceApiCenter './api-center-onboarding.bicep' = if (enableAIModelInference && enableAPICenter) {
   name: 'ai-model-inference-api-center'
   params: {
     apicServiceName: apiCenterServiceName
@@ -1097,7 +985,7 @@ var openAIRealtimeCustomProperties = {
   Type: 'AI Service'
   Icon: 'https://cdn.openai.com/API/logo-assets/openai-logo.svg'
 }
-module openAIRealtimeApiCenter './api-center-onboarding.bicep' = if (enableOpenAIRealtime) {
+module openAIRealtimeApiCenter './api-center-onboarding.bicep' = if (enableOpenAIRealtime && enableAPICenter) {
   name: 'openai-realtime-api-center'
   params: {
     apicServiceName: apiCenterServiceName
@@ -1130,7 +1018,7 @@ var documentIntelligenceCustomProperties = {
   Type: 'AI Service'
   Icon: 'https://learn.microsoft.com/media/logos/logo-ms-social.png'
 }
-module documentIntelligenceLegacyApiCenter './api-center-onboarding.bicep' = if (enableDocumentIntelligence) {
+module documentIntelligenceLegacyApiCenter './api-center-onboarding.bicep' = if (enableDocumentIntelligence && enableAPICenter) {
   name: 'doc-intel-legacy-api-center'
   params: {
     apicServiceName: apiCenterServiceName
@@ -1156,7 +1044,7 @@ module documentIntelligenceLegacyApiCenter './api-center-onboarding.bicep' = if 
   }
 }
 
-module documentIntelligenceApiCenter './api-center-onboarding.bicep' = if (enableDocumentIntelligence) {
+module documentIntelligenceApiCenter './api-center-onboarding.bicep' = if (enableDocumentIntelligence && enableAPICenter) {
   name: 'doc-intel-api-center'
   params: {
     apicServiceName: apiCenterServiceName
@@ -1189,7 +1077,7 @@ var universalLLMCustomProperties = {
   Type: 'AI Gateway'
   Icon: 'https://learn.microsoft.com/media/logos/logo-ms-social.png'
 }
-module universalLLMApiCenter './api-center-onboarding.bicep' = {
+module universalLLMApiCenter './api-center-onboarding.bicep' = if (enableAPICenter) {
   name: 'universal-llm-api-center'
   params: {
     apicServiceName: apiCenterServiceName
@@ -1222,7 +1110,7 @@ var weatherAPICustomProperties = {
   Type: 'Sample API'
   Icon: 'https://cdn-icons-png.flaticon.com/512/1163/1163661.png'
 }
-module weatherAPIApiCenter './api-center-onboarding.bicep' = if (isMCPSampleDeployed) {
+module weatherAPIApiCenter './api-center-onboarding.bicep' = if (isMCPSampleDeployed && enableAPICenter) {
   name: 'weather-api-center'
   params: {
     apicServiceName: apiCenterServiceName

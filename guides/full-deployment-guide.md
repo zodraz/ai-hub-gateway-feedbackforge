@@ -15,7 +15,8 @@ For quick non-production deployments, see the [Quick Deployment Guide](./quick-d
    - [Network Architecture](#3-network-architecture)
    - [AI Model Deployment](#4-ai-model-deployment-optional)
    - [Log Analytics Strategy](#5-log-analytics-strategy)
-   - [Security & Compliance](#6-security--compliance)
+   - [Inference API Diagnostic Logging](#6-inference-api-diagnostic-logging)
+   - [Security & Compliance](#7-security--compliance)
 3. [Source Control Strategy](#-source-control-strategy)
 4. [Deployment Execution](#-deployment-execution)
 5. [Environment-Specific Configurations](#-environment-specific-configurations)
@@ -56,7 +57,7 @@ Use the below checklist to plan your deployment configuration:
 - [ ] APIM Network Configuration
   - [ ] External (public endpoint, suitable for dev/test)
   - [ ] Internal (private endpoint, recommended for production)
-  - [ ] APIM Customer Domains (for gateway, developer portal and management names)
+  - [ ] APIM Custom Domains (list them for gateway, developer portal and management names)
 - [ ] Log Analytics Strategy
   - [ ] New Workspace will be created
   - [ ] Use existing centralized Workspace (cross-environment)
@@ -70,30 +71,61 @@ Use the below checklist to plan your deployment configuration:
   - [ ] Development (cost-optimized SKUs)
   - [ ] Staging (production SKUs with reduced capacity)
   - [ ] Production (production SKUs with full capacity)
+- [ ] Inference API Diagnostic Logging
+  - [ ] Azure Monitor LLM log verbosity (enabled/disabled, message capture, max payload size)
+  - [ ] Application Insights log headers and body capture size
+  - [ ] Use defaults (recommended) or customize per environment
+- [ ] Source Control Strategy
+  - [ ] Single repository with branches per environment
+      - [ ] Branch for original unchanged Citadel Governance Hub repo (synchronized with upstream)
+      - [ ] Branches for dev, staging, production with environment-specific parameter files (apply changes through new parameter files only)
+  - [ ] Separate repositories per environment (with similar branching strategy to point 1)
+  - [ ] Automation Strategy
+      - [ ] Manual deployments using `azd up` or `az deployment sub create`
+      - [ ] CI/CD pipelines (i.e. Azure DevOps or GitHub Actions) for automated deployments
 
 Leverage deployment parameter files ([main.bicepparam](../bicep/infra/main.bicepparam)) to capture these decisions for each environment.
 
 ### Required Resource Providers
 
+You can use Azure Cloud Shell or your local Azure CLI installation to register the required resource providers.
+
+First we make sure that the target subscription is selected:
+
+```bash 
+az login
+az account list --output table
+az account set --subscription "<subscription-name or id>"
+az account show --output table
+```
+
+Then register all required resource providers:
+
 ```bash
 # Register all required providers
+az provider register --namespace Microsoft.AlertsManagement
 az provider register --namespace Microsoft.ApiCenter
 az provider register --namespace Microsoft.ApiManagement
 az provider register --namespace Microsoft.App
 az provider register --namespace Microsoft.Automation
+az provider register --namespace Microsoft.Cache
 az provider register --namespace Microsoft.CognitiveServices
 az provider register --namespace Microsoft.Compute
 az provider register --namespace Microsoft.ContainerRegistry
 az provider register --namespace Microsoft.ContainerService
+az provider register --namespace Microsoft.Diagnostics
 az provider register --namespace Microsoft.DocumentDB
 az provider register --namespace Microsoft.EventHub
 az provider register --namespace Microsoft.Insights
 az provider register --namespace Microsoft.KeyVault
 az provider register --namespace Microsoft.MachineLearningServices
 az provider register --namespace Microsoft.ManagedIdentity
+az provider register --namespace Microsoft.Monitor
 az provider register --namespace Microsoft.Network
 az provider register --namespace Microsoft.OperationalInsights
 az provider register --namespace Microsoft.Resources
+az provider register --namespace Microsoft.Search
+az provider register --namespace Microsoft.Sql
 az provider register --namespace Microsoft.Storage
 az provider register --namespace Microsoft.Web
 
@@ -101,7 +133,7 @@ az provider register --namespace Microsoft.Web
 az provider list --query "[?registrationState=='Registered'].namespace" -o table
 ```
 
-### Development Tools
+### Deployment Tools
 
 **Option 1: Local Machine**
 - [Azure Developer CLI (azd)](https://learn.microsoft.com/azure/developer/azure-developer-cli/install-azd)
@@ -116,7 +148,7 @@ az provider list --query "[?registrationState=='Registered'].namespace" -o table
 - Storage account for persistence must be attached
 - Built-in editor (in the classic mode)
 
-**Option 3: Azure DevOps / GitHub Actions**
+**Option 3:  DevOps (i.e. Azure DevOps / GitHub Actions)**
 - Self-hosted or Microsoft-hosted agents
 - Service Principal with appropriate permissions
 - Secure variable groups for secrets
@@ -125,24 +157,36 @@ az provider list --query "[?registrationState=='Registered'].namespace" -o table
 
 ## 🎯 Deployment Preparation
 
+Based on your choices in the [Deployment Decisions Checklist](#deployment-decisions-checklist), you can now prepare your deployment configuration.
+
+For source control, make sure you have a working directory linked to your source control repository.
+
 First you need to get the deployment template files:
 
 ```bash
+# Create a working directory:
+mkdir ai-hub-citadel-deployment
+# Make the repository your current directory:
+cd ai-hub-citadel-deployment # it may differ if you used git clone
 
+# Copy repo files
 azd init --template Azure-Samples/ai-hub-gateway-solution-accelerator -e ai-hub-citadel-dev --branch citadel-v1
 
 # or use git clone:
 # git clone https://github.com/Azure-Samples/ai-hub-gateway-solution-accelerator.git
 # git checkout citadel-v1
 
-# Make the repository your current directory:
-cd ai-hub-citadel-deployment # it may differ if you used git clone
-
 ```
+
+Once you have the Infrastructure-as-Code files, proceed to configure your deployment based on the following strategies.
+
+You can perform the deployment using either `azd up` (recommended) or `az deployment sub create` commands.
 
 ### 1. Parameter Files Strategy
 
 AI Citadel Governance Hub uses **Bicep parameter files (.bicepparam)** for environment-specific configurations.
+
+>NOTE: Always keep a separate copy of your customized parameter files with different names of the main repository `main.bicepparam` to avoid overwriting during updates.
 
 #### Available Parameter Files
 
@@ -179,39 +223,6 @@ param useExistingLogAnalytics = false
 param enableAIFoundry = true
 param enableAPICenter = true
 ```
-
-#### Choosing the Right Parameter File
-
-##### Using `az deployment sub create`:
-
-**For Development:**
-```bash
-az deployment sub create \
-  --location eastus \
-  --template-file ./bicep/infra/main.bicep \
-  --parameters ./bicep/infra/main.parameters.dev.bicepparam
-```
-
-**For Production:**
-```bash
-az deployment sub create \
-  --location eastus \
-  --template-file ./bicep/infra/main.bicep \
-  --parameters ./bicep/infra/main.parameters.prod.bicepparam
-```
-
-**For Custom Environments:**
-1. Copy `main.parameters.complete.bicepparam`
-2. Rename to `main.parameters.<env>.bicepparam`
-3. Customize values
-4. Version control the file
-
->Note: Using `az deployment sub create` will only provision the infrastructure. You still will need to deploy the `Logic App` workflows separately after the infrastructure is ready.
-
-##### Using `azd up`:
-
-This automatically picks up the `main.bicepparam` file. You can override specific parameters using environment variables or by modifying the `main.bicepparam` file directly.
-
 
 ---
 
@@ -310,8 +321,7 @@ param vnetName = 'vnet-hub-eastus'
 param existingVnetRG = 'rg-network-hub'
 param apimSubnetName = 'snet-citadel-apim'
 param privateEndpointSubnetName = 'snet-citadel-private-endpoints'
-param dnsZoneRG = 'rg-network-hub'
-param dnsSubscriptionId = '<hub-subscription-id>'
+param functionAppSubnetName = 'snet-citadel-functions'
 ```
 
 **When to Use:**
@@ -420,7 +430,7 @@ param dnsSubscriptionId = '00000000-0000-0000-0000-000000000000'
 4. NSG required rules configured for APIM subnet
 
 **Required DNS Zones:**
-- `privatelink.openai.azure.com`
+- `privatelink.vaultcore.azure.com`
 - `privatelink.cognitiveservices.azure.com`
 - `privatelink.vaultcore.azure.net`
 - `privatelink.monitor.azure.com`
@@ -449,84 +459,62 @@ For **StandardV2/PremiumV2 SKU** (Private Endpoint):
 # Private endpoint will be created
 ```
 
-Detailed guide: [Bring Your Own Network](./bring-your-own-network.md)
+Detailed guide: [Bring Your Own Network](./network-approach.md)
 
 ---
 
 ### 4. AI Model Deployment (Optional)
 
-#### AI Foundry Configuration
+#### Microsoft Foundry Configuration
 
-AI Citadel can deploy **AI Foundry instances** with model deployments automatically.
+AI Citadel can deploy **Microsoft Foundry instances** with model deployments as part of the primary landing zone provisioning.
 
-##### Single Instance Deployment
+Input parameters are separated into two parts:
+
+##### Foundry instances deployment
 
 ```bicep
+// AI Foundry instances configuration array
 param aiFoundryInstances = [
   {
-    name: ''  // Auto-generated
-    location: 'eastus'
+    name: readEnvironmentVariable('AI_FOUNDRY_RESOURCE_NAME', '')
+    location: readEnvironmentVariable('AZURE_LOCATION', 'swedencentral')
+    customSubDomainName: ''
+    defaultProjectName: 'citadel-governance-project'
+  }
+  {
+    name: readEnvironmentVariable('AI_FOUNDRY_RESOURCE_NAME', '')
+    location: 'eastus2'
     customSubDomainName: ''
     defaultProjectName: 'citadel-governance-project'
   }
 ]
+```
 
+The above, creates two Foundry instances in `swedencentral` and `eastus2` regions as examples.
+
+This allows you to deploy models in multiple regions for geo-redundancy, added capacity or accessing restricted regional models.
+
+###### Foundry model deployments
+
+```bicep
+// AI Foundry model deployments configuration
 param aiFoundryModelsConfig = [
-  {
-    name: 'gpt-4o'
-    publisher: 'OpenAI'
-    version: '2024-11-20'
-    sku: 'GlobalStandard'
-    capacity: 100
-    aiserviceIndex: 0  // Deploy to first instance
-  }
   {
     name: 'gpt-4o-mini'
     publisher: 'OpenAI'
     version: '2024-07-18'
+    sku: 'GlobalStandard'
+    capacity: 100
+    aiserviceIndex: 0 // First instance in aiFoundryInstances array
+  }
+  {
+    name: 'gpt-4o'
+    publisher: 'OpenAI'
+    version: '2024-11-20'
     sku: 'GlobalStandard'
     capacity: 100
     aiserviceIndex: 0
-  }
-]
-```
-
-##### Multi-Instance Deployment (Geo-Redundancy)
-
-```bicep
-param aiFoundryInstances = [
-  {
-    name: 'aif-citadel-eastus'
-    location: 'eastus'
-    customSubDomainName: 'citadel-eastus'
-    defaultProjectName: 'production-project'
-  }
-  {
-    name: 'aif-citadel-westus'
-    location: 'westus'
-    customSubDomainName: 'citadel-westus'
-    defaultProjectName: 'production-project'
-  }
-]
-
-param aiFoundryModelsConfig = [
-  // Deploy to BOTH instances (omit aiserviceIndex)
-  {
-    name: 'gpt-4o'
-    publisher: 'OpenAI'
-    version: '2024-11-20'
-    sku: 'GlobalStandard'
-    capacity: 200
-    // No aiserviceIndex = deployed to all instances
-  }
-  // Deploy to specific instance
-  {
-    name: 'gpt-4o-mini'
-    publisher: 'OpenAI'
-    version: '2024-07-18'
-    sku: 'GlobalStandard'
-    capacity: 100
-    aiserviceIndex: 0  // Only eastus
   }
   {
     name: 'DeepSeek-R1'
@@ -534,36 +522,60 @@ param aiFoundryModelsConfig = [
     version: '1'
     sku: 'GlobalStandard'
     capacity: 1
-    aiserviceIndex: 1  // Only westus
+    aiserviceIndex: 0
+  }
+  {
+    name: 'Phi-4'
+    publisher: 'Microsoft'
+    version: '3'
+    sku: 'GlobalStandard'
+    capacity: 1
+    aiserviceIndex: 0
+  }
+  {
+    name: 'text-embedding-3-large'
+    publisher: 'OpenAI'
+    version: '1'
+    sku: 'GlobalStandard'
+    capacity: 100
+    aiserviceIndex: 0
+  }
+  {
+    name: 'gpt-5'
+    publisher: 'OpenAI'
+    version: '2025-08-07'
+    sku: 'GlobalStandard'
+    capacity: 100
+    aiserviceIndex: 1 // Second instance in aiFoundryInstances array
+  }
+  {
+    name: 'DeepSeek-R1'
+    publisher: 'DeepSeek'
+    version: '1'
+    sku: 'GlobalStandard'
+    capacity: 1
+    aiserviceIndex: 1
+  }
+  {
+    name: 'text-embedding-3-large'
+    publisher: 'OpenAI'
+    version: '1'
+    sku: 'GlobalStandard'
+    capacity: 100
+    aiserviceIndex: 1
   }
 ]
 ```
 
-##### Available Model Types
-
-**Foundry Models:**
-Check Microsoft Foundry model catalog to understand the available models and versions.
-- `gpt-4o` - Latest GPT-4 Omni (multimodal)
-- `gpt-4o-mini` - Cost-optimized GPT-4 Omni
-- `text-embedding-3-large` - Latest embeddings
-- `gpt-image-1` - Image generation
-- `DeepSeek-R1` - Document search and retrieval
-- `gpt-realtime` - Real-time audio-in audio out model
-
-**Deployment SKUs:**
-- `GlobalStandard` - Global deployment (recommended)
-- `Standard` - Regional deployment
-- `ProvisionedManaged` - Reserved capacity
+>NOTE: Ensure that your target subscription has sufficient quota for the selected models.
 
 ##### Disable Microsoft Foundry Model deployment
 
-To skip Microsoft Foundry models deployment:
+If you are planning to leverage existing model deployments or you are planning to provision the LLMs separately, you can skip model deployment during Citadel provisioning. 
 
 ```bicep
-param aiFoundryModelsConfig = []
+param aiFoundryModelsConfig = [] // No models will be deployed as part of AI Citadel primary deployment
 ```
-
-You can add Microsoft Foundry models later or use existing deployment instances.
 
 ---
 
@@ -575,10 +587,7 @@ You can add Microsoft Foundry models later or use existing deployment instances.
 
 ```bicep
 param useExistingLogAnalytics = false
-param logAnalyticsName = ''  // Auto-generated: log-abc123def
-
-// Private Link Scope (optional)
-param useAzureMonitorPrivateLinkScope = false
+param logAnalyticsName = ''  // Auto-generated if empty or supply a compliant name.
 ```
 
 **Benefits:**
@@ -589,11 +598,11 @@ param useAzureMonitorPrivateLinkScope = false
 
 **Typical Setup:**
 ```
-┌────────────────┐  ┌────────────────┐  ┌────────────────┐
-│ LAW Dev        │  │ LAW Staging    │  │ LAW Prod       │
+┌────────────────┐  ┌────────────────┐  ┌─────────────────┐
+│ LAW Dev        │  │ LAW Staging    │  │ LAW Prod        │
 │ - 30d retention│  │ - 90d retention│  │ - 180d retention│
-│ - Dev RBAC     │  │ - Ops RBAC     │  │ - Audit RBAC   │
-└────────────────┘  └────────────────┘  └────────────────┘
+│ - Dev RBAC     │  │ - Ops RBAC     │  │ - Audit RBAC    │
+└────────────────┘  └────────────────┘  └─────────────────┘
 ```
 
 ---
@@ -609,22 +618,22 @@ param existingLogAnalyticsRG = 'rg-monitoring-prod'
 param existingLogAnalyticsSubscriptionId = '00000000-0000-0000-0000-000000000000'
 ```
 
+>NOTE: Log Analytics can exists in a different subscription than the Citadel governance hub deployment subscription.
+
 **Benefits:**
 - ✅ Centralized logging across all environments
 - ✅ Integration with central SIEM
 - ✅ Cross-environment correlation
-- ✅ Unified dashboards and alerting
-- ✅ Cost optimization (single workspace)
 - ✅ Compliance and audit requirements
 
 **Typical Setup:**
 ```
-                  ┌──────────────────────────┐
-                  │ Centralized LAW (Prod)   │
-                  │ - All environments       │
-                  │ - 180d retention         │
-                  │ - Advanced analytics     │
-                  └──────────────────────────┘
+              ┌──────────────────────────┐
+              │ Centralized LAW (Prod)   │
+              │ - All environments       │
+              │ - 180d retention         │
+              │ - Advanced analytics     │
+              └──────────────────────────┘
                             ▲
                             │
          ┌──────────────────┼──────────────────┐
@@ -635,24 +644,150 @@ param existingLogAnalyticsSubscriptionId = '00000000-0000-0000-0000-000000000000
     └────────┘         └────────┘        └────────┘
 ```
 
-**Cross-Subscription Support:**
+---
 
-Citadel supports Log Analytics in a different subscription:
+### 6. Inference API Diagnostic Logging
+
+AI Citadel configures **per-API diagnostic logging** on every inference API (Universal LLM API and Azure OpenAI API). Two diagnostic channels are provisioned:
+
+| Channel | Purpose | Default Destination |
+|---------|---------|--------------------|
+| **Azure Monitor** (`azuremonitor`) | LLM-aware diagnostics sent to Log Analytics | Azure Monitor / Log Analytics |
+| **Application Insights** (`applicationinsights`) | Request/response tracing with custom headers | Application Insights |
+
+Both channels are fully configurable through the deployment parameter files.
+
+#### Azure Monitor Log Settings (`azureMonitorLogSettings`)
+
+Controls frontend/backend request and response header capture, body byte limits, and **LLM-specific** log settings (prompt/completion logging).
+
+**Default values:**
 
 ```bicep
-param useExistingLogAnalytics = true
-param existingLogAnalyticsName = 'law-platform-shared'
-param existingLogAnalyticsRG = 'rg-platform-monitoring'
-param existingLogAnalyticsSubscriptionId = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee'
+param azureMonitorLogSettings = {
+  frontend: {
+    request:  { headers: [], body: { bytes: 0 } }   // No frontend headers/body captured by default
+    response: { headers: [], body: { bytes: 0 } }
+  }
+  backend: {
+    request:  { headers: [], body: { bytes: 0 } }   // No backend headers/body captured by default
+    response: { headers: [], body: { bytes: 0 } }
+  }
+  largeLanguageModel: {
+    logs: 'enabled'                                  // LLM logging enabled
+    requests:  { messages: 'all', maxSizeInBytes: 262144 }  // Capture all prompt messages (up to 256 KB)
+    responses: { messages: 'all', maxSizeInBytes: 262144 }  // Capture all completion messages (up to 256 KB)
+  }
+}
 ```
 
-**Required Permissions:**
-- Reader on Log Analytics workspace
-- Contributor on Application Insights (created in target subscription)
+| Property | Default | Description |
+|----------|---------|-------------|
+| `frontend.request.headers` | `[]` | HTTP headers to capture from the client request |
+| `frontend.request.body.bytes` | `0` | Max bytes of client request body to log (`0` = none) |
+| `frontend.response.headers` | `[]` | HTTP headers to capture from the response to client |
+| `frontend.response.body.bytes` | `0` | Max bytes of response body to log (`0` = none) |
+| `backend.request.headers` | `[]` | HTTP headers to capture from the backend request |
+| `backend.request.body.bytes` | `0` | Max bytes of backend request body to log (`0` = none) |
+| `backend.response.headers` | `[]` | HTTP headers to capture from backend response |
+| `backend.response.body.bytes` | `0` | Max bytes of backend response body to log (`0` = none) |
+| `largeLanguageModel.logs` | `'enabled'` | Enable or disable LLM-specific logging (`'enabled'` / `'disabled'`) |
+| `largeLanguageModel.requests.messages` | `'all'` | Which prompt messages to capture (`'all'` / `'none'`) |
+| `largeLanguageModel.requests.maxSizeInBytes` | `262144` | Maximum prompt payload size in bytes (256 KB) |
+| `largeLanguageModel.responses.messages` | `'all'` | Which completion messages to capture (`'all'` / `'none'`) |
+| `largeLanguageModel.responses.maxSizeInBytes` | `262144` | Maximum completion payload size in bytes (256 KB) |
+
+**Example — Production with header capture and reduced LLM payload:**
+```bicep
+param azureMonitorLogSettings = {
+  frontend: {
+    request:  { headers: [ 'Content-type', 'User-agent' ], body: { bytes: 0 } }
+    response: { headers: [ 'x-ms-region' ], body: { bytes: 0 } }
+  }
+  backend: {
+    request:  { headers: [ 'Content-type' ], body: { bytes: 8192 } }
+    response: { headers: [ 'x-ratelimit-remaining-tokens', 'x-ratelimit-remaining-requests' ], body: { bytes: 8192 } }
+  }
+  largeLanguageModel: {
+    logs: 'enabled'
+    requests:  { messages: 'all', maxSizeInBytes: 131072 }  // 128 KB limit
+    responses: { messages: 'all', maxSizeInBytes: 131072 }
+  }
+}
+```
+
+**Example — Disable LLM prompt/completion logging (privacy-sensitive environments):**
+```bicep
+param azureMonitorLogSettings = {
+  frontend: {
+    request:  { headers: [], body: { bytes: 0 } }
+    response: { headers: [], body: { bytes: 0 } }
+  }
+  backend: {
+    request:  { headers: [], body: { bytes: 0 } }
+    response: { headers: [], body: { bytes: 0 } }
+  }
+  largeLanguageModel: {
+    logs: 'disabled'
+    requests:  { messages: 'none', maxSizeInBytes: 0 }
+    responses: { messages: 'none', maxSizeInBytes: 0 }
+  }
+}
+```
 
 ---
 
-### 6. Security & Compliance
+#### Application Insights Log Settings (`appInsightsLogSettings`)
+
+Controls which HTTP headers are captured and how many bytes of request/response body are logged to Application Insights for all inference APIs.
+
+**Default values:**
+
+```bicep
+param appInsightsLogSettings = {
+  headers: [ 'Content-type', 'User-agent', 'x-ms-region', 'x-ratelimit-remaining-tokens', 'x-ratelimit-remaining-requests' ]
+  body: { bytes: 0 }  // No body captured by default
+}
+```
+
+| Property | Default | Description |
+|----------|---------|-------------|
+| `headers` | `[ 'Content-type', 'User-agent', 'x-ms-region', 'x-ratelimit-remaining-tokens', 'x-ratelimit-remaining-requests' ]` | HTTP headers captured in both frontend and backend request/response traces |
+| `body.bytes` | `0` | Max bytes of request/response body to log (`0` = none) |
+
+**Example — Capture up to 8 KB of body content:**
+```bicep
+param appInsightsLogSettings = {
+  headers: [ 'Content-type', 'User-agent', 'x-ms-region', 'x-ratelimit-remaining-tokens', 'x-ratelimit-remaining-requests' ]
+  body: { bytes: 8192 }
+}
+```
+
+**Example — Minimal header capture for cost-sensitive environments:**
+```bicep
+param appInsightsLogSettings = {
+  headers: [ 'Content-type' ]
+  body: { bytes: 0 }
+}
+```
+
+---
+
+#### Recommended Settings by Environment
+
+| Setting | Development | Staging | Production |
+|---------|-------------|---------|------------|
+| **Azure Monitor LLM logs** | `'enabled'` | `'enabled'` | `'enabled'` (or `'disabled'` for PII-sensitive workloads) |
+| **LLM messages capture** | `'all'` | `'all'` | `'all'` or `'none'` |
+| **LLM max payload (bytes)** | `262144` (256 KB) | `262144` (256 KB) | `131072`–`262144` (128–256 KB) |
+| **App Insights body bytes** | `8192` (8 KB) | `0` | `0` |
+| **App Insights headers** | All 5 defaults | All 5 defaults | All 5 defaults |
+
+> **Note:** Increasing body byte capture or LLM payload sizes will increase Log Analytics and Application Insights ingestion costs. For production environments, balance observability needs against cost and data-sensitivity requirements.
+
+---
+
+### 7. Security & Compliance
 
 #### Entra ID Authentication
 
@@ -671,329 +806,86 @@ param entraAudience = 'api://citadel-gateway'
 3. Create client secret (store in Key Vault)
 4. Update parameter file
 
-Guide: [Entra ID Authentication](./entraid-auth-validation.md)
+Guide: [Entra ID Authentication](.)
 
 #### Network Security
 
-**Production Configuration:**
+All applicable network security settings are configurable through the parameters of the accelerator:
+
+**Suggested Production Configuration:**
 ```bicep
 // APIM Security
-param apimNetworkType = 'Internal'  // No public access
+param apimNetworkType = 'Internal'  // No public access (applies to APIM Developer and Premium SKUs)
 param apimV2UsePrivateEndpoint = true
 param apimV2PublicNetworkAccess = false
 
 // Service Network Access
 param cosmosDbPublicAccess = 'Disabled'
-param eventHubNetworkAccess = 'Disabled'  // Enable during deployment, disable after
+param eventHubNetworkAccess = 'Disabled'  // Enable during deployment, disable after for APIM Standardv2 and PremiumV2 SKUs
 param languageServiceExternalNetworkAccess = 'Disabled'
 param aiContentSafetyExternalNetworkAccess = 'Disabled'
 
-// Private Link Scope
-param useAzureMonitorPrivateLinkScope = true
-```
+...
 
-#### Data Protection
-
-**PII Detection & Masking:**
-```bicep
-param enableAIGatewayPiiRedaction = true
-```
-
-Automatically detects and redacts:
-- Email addresses
-- Phone numbers
-- SSN/Tax IDs
-- Credit card numbers
-- Custom patterns
-
-**Content Safety:**
-```bicep
-// Enabled by default
-// Protects against:
-// - Harmful content
-// - Prompt injection attacks
-// - Jailbreak attempts
 ```
 
 ---
 
 ## 🚀 Deployment Execution
 
-### Method 1: Azure Cloud Shell
+It is recommended to leverage Azure Developer CLI (`azd`) for simplified deployments of both the infrastructure and application (Logic Apps workflows).
 
-**Best for:** Quick deployments, testing, no local setup
+Based on the configured parameter files, you can deploy using either `az deployment sub create` or `azd up`.
 
-```bash
-# 1. Open Azure Cloud Shell
-# https://shell.azure.com
+### Using `az deployment sub create`:
 
-# 2. Clone repository
-git clone https://github.com/Azure-Samples/ai-hub-gateway-solution-accelerator.git
-cd ai-hub-gateway-solution-accelerator
-
-# 3. Authenticate
-az login
-az account set --subscription "<subscription-name>"
-
-# 4. Deploy using parameter file
-az deployment sub create \
-  --name "citadel-$(date +%Y%m%d-%H%M%S)" \
-  --location eastus \
-  --template-file ./bicep/infra/main.bicep \
-  --parameters ./bicep/infra/main.parameters.prod.bicepparam
-
-# 5. Monitor deployment
-az deployment sub show \
-  --name citadel-<timestamp> \
-  --query properties.provisioningState
-```
-
----
-
-### Method 2: Local Machine (azd)
-
-**Best for:** Development, iteration, local testing
-
-```bash
-# 1. Install prerequisites
-# - Azure Developer CLI
-# - Azure CLI
-
-# 2. Clone and navigate
-git clone https://github.com/Azure-Samples/ai-hub-gateway-solution-accelerator.git
-cd ai-hub-gateway-solution-accelerator
-
-# 3. Create environment
-azd env new citadel-prod
-
-# 4. Set environment variables
-azd env set AZURE_LOCATION eastus
-azd env set APIM_SKU PremiumV2
-azd env set ENABLE_AI_FOUNDRY true
-
-# 5. Login and deploy
-azd auth login
-azd up
-
-# 6. View outputs
-azd env get-values
-```
-
-**Using Custom Parameter File:**
-
-```bash
-# Override with parameter file
-az deployment sub create \
-  --name citadel-prod \
-  --location eastus \
-  --template-file ./bicep/infra/main.bicep \
-  --parameters ./bicep/infra/main.parameters.prod.bicepparam
-```
-
----
-
-## 🌍 Environment-Specific Configurations
-
-### Development Environment
-
-**File:** `main.parameters.dev.bicepparam`
-
-```bicep
-using './main.bicep'
-
-param environmentName = 'citadel-dev'
-param location = 'eastus'
-param tags = {
-  'azd-env-name': 'citadel-dev'
-  Environment: 'Development'
-  CostCenter: 'Engineering'
-}
-
-// Cost-optimized SKUs
-param apimSku = 'Developer'
-param apimSkuUnits = 1
-param cosmosDbRUs = 400
-param eventHubCapacityUnits = 1
-
-// Simplified networking
-param apimNetworkType = 'External'
-param cosmosDbPublicAccess = 'Enabled'
-param eventHubNetworkAccess = 'Enabled'
-
-// Features
-param enableAIFoundry = true
-param enableAPICenter = false  // Save costs
-param createAppInsightsDashboards = true
-param entraAuth = false  // Simplify testing
-
-// Models
-param aiFoundryModelsConfig = [
-  {
-    name: 'gpt-4o-mini'
-    publisher: 'OpenAI'
-    version: '2024-07-18'
-    sku: 'GlobalStandard'
-    capacity: 50
-    aiserviceIndex: 0
-  }
-]
-```
-
-**Deployment:**
+**For Development:**
 ```bash
 az deployment sub create \
-  --name citadel-dev \
   --location eastus \
   --template-file ./bicep/infra/main.bicep \
   --parameters ./bicep/infra/main.parameters.dev.bicepparam
 ```
 
----
-
-### Staging Environment
-
-**File:** `main.parameters.staging.bicepparam`
-
-```bicep
-using './main.bicep'
-
-param environmentName = 'citadel-staging'
-param location = 'eastus'
-param tags = {
-  'azd-env-name': 'citadel-staging'
-  Environment: 'Staging'
-  CostCenter: 'Platform'
-  Criticality: 'Medium'
-}
-
-// Production SKUs with reduced capacity
-param apimSku = 'StandardV2'
-param apimSkuUnits = 1
-param cosmosDbRUs = 1000
-param eventHubCapacityUnits = 2
-
-// Secure networking (mirrors production)
-param useExistingVnet = true
-param vnetName = 'vnet-hub-staging-eastus'
-param existingVnetRG = 'rg-network-staging'
-param apimNetworkType = 'Internal'
-param apimV2UsePrivateEndpoint = true
-param cosmosDbPublicAccess = 'Disabled'
-
-// Use shared Log Analytics
-param useExistingLogAnalytics = true
-param existingLogAnalyticsName = 'law-platform-shared'
-param existingLogAnalyticsRG = 'rg-monitoring-prod'
-
-// Enable all features
-param enableAIFoundry = true
-param enableAPICenter = true
-param createAppInsightsDashboards = true
-param entraAuth = true
-
-// Staging models
-param aiFoundryModelsConfig = [
-  {
-    name: 'gpt-4o'
-    publisher: 'OpenAI'
-    version: '2024-11-20'
-    sku: 'GlobalStandard'
-    capacity: 100
-    aiserviceIndex: 0
-  }
-]
+**For Production:**
+```bash
+az deployment sub create \
+  --location eastus \
+  --template-file ./bicep/infra/main.bicep \
+  --parameters ./bicep/infra/main.parameters.prod.bicepparam
 ```
 
----
+**For Custom Environments:**
+1. Copy `main.parameters.complete.bicepparam`
+2. Rename to `main.parameters.<env>.bicepparam`
+3. Customize values
+4. Version control the file
 
-### Production Environment
+>Note: Using `az deployment sub create` will only provision the infrastructure. You still will need to deploy the `Logic App` workflows separately after the infrastructure is ready.
 
-**File:** `main.parameters.prod.bicepparam`
+### Using `azd up`:
 
-```bicep
-using './main.bicep'
+This automatically picks up the `main.bicepparam` file. You can override specific parameters using environment variables or by modifying the `main.bicepparam` file directly.
 
-param environmentName = 'citadel-prod'
-param location = 'eastus'
-param tags = {
-  'azd-env-name': 'citadel-prod'
-  Environment: 'Production'
-  CostCenter: 'Platform'
-  Criticality: 'High'
-  ComplianceFramework: 'SOC2'
-}
+```bash
+# Authenticate to Azure
+# append --tenant-id <your-tenant-id> if needed
+azd auth login
 
-// Production-grade SKUs
-param apimSku = 'PremiumV2'
-param apimSkuUnits = 2
-param cosmosDbRUs = 3000
-param eventHubCapacityUnits = 5
+# Initialize environment
+azd env new ai-hub-citadel-dev-01
 
-// Secure networking
-param useExistingVnet = true
-param vnetName = 'vnet-hub-prod-eastus'
-param existingVnetRG = 'rg-network-prod'
-param apimNetworkType = 'Internal'
-param apimV2UsePrivateEndpoint = true
-param apimV2PublicNetworkAccess = false
-param cosmosDbPublicAccess = 'Disabled'
-param eventHubNetworkAccess = 'Disabled'
-param useAzureMonitorPrivateLinkScope = true
-
-// Use shared Log Analytics
-param useExistingLogAnalytics = true
-param existingLogAnalyticsName = 'law-platform-prod'
-param existingLogAnalyticsRG = 'rg-monitoring-prod'
-
-// Enable all features
-param enableAIFoundry = true
-param enableAPICenter = true
-param createAppInsightsDashboards = true
-param entraAuth = true
-param entraTenantId = '00000000-0000-0000-0000-000000000000'
-param entraClientId = '11111111-2222-3333-4444-555555555555'
-
-// Multi-region AI Foundry
-param aiFoundryInstances = [
-  {
-    name: 'aif-citadel-prod-eastus'
-    location: 'eastus'
-    customSubDomainName: 'citadel-prod-eastus'
-    defaultProjectName: 'production-project'
-  }
-  {
-    name: 'aif-citadel-prod-westus'
-    location: 'westus'
-    customSubDomainName: 'citadel-prod-westus'
-    defaultProjectName: 'production-project'
-  }
-]
-
-param aiFoundryModelsConfig = [
-  {
-    name: 'gpt-4o'
-    publisher: 'OpenAI'
-    version: '2024-11-20'
-    sku: 'GlobalStandard'
-    capacity: 200
-    aiserviceIndex: 0
-  }
-  {
-    name: 'gpt-4o'
-    publisher: 'OpenAI'
-    version: '2024-11-20'
-    sku: 'GlobalStandard'
-    capacity: 200
-    aiserviceIndex: 1
-  }
-]
+# Provision and deploy everything based on defaults
+azd up
 ```
+
+>NOTE: Using `azd up` will use the `main.bicepparam` file for parameter values. You can modify it or set environment variables to override specific parameters. This command provisions the infrastructure and deploys the Logic App workflows in one step.
 
 ---
 
 ## ✅ Post-Deployment Validation
 
-### 1. Verify Resource Deployment
+### Verify Resource Deployment
 
 ```bash
 # List all resources in resource group
@@ -1007,61 +899,18 @@ az resource list \
 
 ```
 
-### 2. Validate APIM Gateway
+### Validate Governance Hub functionality
 
-```bash
-# Get APIM details
-APIM_NAME=$(az deployment sub show \
-  --name <deployment-name> \
-  --query properties.outputs.APIM_NAME.value -o tsv)
+This repo includes set of validation NoteBooks under `/validation` folder.
 
-APIM_URL=$(az deployment sub show \
-  --name <deployment-name> \
-  --query properties.outputs.APIM_GATEWAY_URL.value -o tsv)
-
-# Test health endpoint
-curl -I $APIM_URL/status-0123456789abcdef
-```
-
-### 3. Test End-to-End Flow
-
-```bash
-# Get subscription key
-SUBSCRIPTION_KEY=$(az apim subscription show \
-  --resource-group $RG_NAME \
-  --service-name $APIM_NAME \
-  --subscription-id master \
-  --query primaryKey -o tsv)
-
-# Test LLM endpoint
-curl -X POST "$APIM_URL/llm/chat/completions" \
-  -H "api-key: $SUBSCRIPTION_KEY" \
-  -H "Content-Type: application/json" \
-  -d '{
-    "model": "gpt-4o-mini",
-    "messages": [
-      {"role": "user", "content": "Hello!"}
-    ]
-  }'
-```
-
-### 5. Verify Monitoring
-
-```bash
-# Check Application Insights
-az monitor app-insights component show \
-  --resource-group $RG_NAME \
-  --app appi-apim-* \
-  --query applicationId -o tsv
-
-# Query recent telemetry
-az monitor app-insights query \
-  --app <app-id> \
-  --analytics-query "requests | take 10" \
-  --output table
-```
+- [citadel-governance-hub-primary-tests.ipynb](../validation/citadel-governance-hub-primary-tests.ipynb): Initial discovery of the deployed governance hub and help in creating the first access contract.
+- [llm-backend-onboarding-runner.ipynb](../validation/llm-backend-onboarding-runner.ipynb): Onboard existing LLM backends & configure its routing to the governance hub and validate connectivity.
 
 ---
+
+## Deploy Citadel Governance Hub updates
+
+Once the initial deployment is completed, you can still further updates and enhancements of the governance hub by synchronizing your local repository `original branch` with the upstream changes, then you can create a `Pull-Request` to your environment-specific branch to merge the changes.
 
 ## 🚨 Troubleshooting
 
@@ -1072,7 +921,6 @@ Visit the [Deployment Troubleshooting Guide](./#) for common issues and resoluti
 ### Getting Help
 
 - **GitHub Issues:** [Report a bug](https://github.com/Azure-Samples/ai-hub-gateway-solution-accelerator/issues)
-- **Discussions:** [Ask a question](https://github.com/Azure-Samples/ai-hub-gateway-solution-accelerator/discussions)
 
 ---
 
@@ -1080,21 +928,20 @@ Visit the [Deployment Troubleshooting Guide](./#) for common issues and resoluti
 
 **After Successful Deployment:**
 
-1. **Configure AI Services**
-   - [OpenAI Integration](./#)
-   - [AI Search Setup](./#)
-   - [Document Intelligence](./#)
-
-2. **Enable Security**
+- **Enable Security**
    - [Entra ID Authentication](./entraid-auth-validation.md)
    - [PII Detection](./pii-masking-apim.md)
 
-3. **Set Up Monitoring**
+- **Set Up Monitoring**
    - [Power BI Dashboard](./power-bi-dashboard.md)
    - [Alert Configuration](./throttling-events-handling.md)
 
-4. **Onboard Teams**
-   - [Citadel Access Contracts](./Citadel-Access-Contracts.md)
+- **Onboard Teams**
+  - [Citadel Access Contracts](./citadel-access-contracts.md)
+
+- **Deploy LLM Backends**
+   - [Onboard Existing LLMs](./LLM-Backend-Onboarding-Guide.md)
+   - [LLM Routing Architecture](./llm-routing-architecture.md)
 
 ---
 

@@ -7,7 +7,8 @@ using './main.bicep'
 
 // Basic Configuration
 param environmentName = 'citadel-prod'
-param location = 'eastus'
+param location = 'swedencentral'
+param apicLocation = 'swedencentral'
 param resourceGroupName = ''  // Auto-generated based on environmentName
 param tags = {
   'azd-env-name': 'citadel-prod'
@@ -33,6 +34,11 @@ param enableAPICenter = true
 param enableAIFoundry = true
 param enableAIGatewayPiiRedaction = true
 param enableAIModelInference = true
+// Azure Managed Redis (AMR)
+param enableManagedRedis = true
+param redisPublicNetworkAccess = 'Disabled'
+param redisSkuName = 'Balanced_B10'
+param redisSkuCapacity = 2
 param enableDocumentIntelligence = true
 param enableAzureAISearch = true
 param enableOpenAIRealtime = true
@@ -51,6 +57,10 @@ param cosmosDbPublicAccess = 'Disabled'
 param eventHubNetworkAccess = 'Disabled'
 param languageServiceExternalNetworkAccess = 'Disabled'
 param aiContentSafetyExternalNetworkAccess = 'Disabled'
+param keyVaultExternalNetworkAccess = 'Disabled'
+
+// Key Vault SKU (premium recommended for production for HSM support)
+param keyVaultSkuName = 'premium'
 
 // Enable Azure Monitor Private Link Scope
 param useAzureMonitorPrivateLinkScope = true
@@ -84,6 +94,7 @@ param aiFoundryModelsConfig = [
     version: '2024-11-20'
     sku: 'GlobalStandard'
     capacity: 200
+    retirementDate: '2026-09-30'
     aiserviceIndex: 0
   }
   {
@@ -92,14 +103,7 @@ param aiFoundryModelsConfig = [
     version: '2024-07-18'
     sku: 'GlobalStandard'
     capacity: 200
+    retirementDate: '2026-09-30'
     aiserviceIndex: 0
-  }
-  {
-    name: 'gpt-4o'
-    publisher: 'OpenAI'
-    version: '2024-11-20'
-    sku: 'GlobalStandard'
-    capacity: 200
-    aiserviceIndex: 1
   }
 ]

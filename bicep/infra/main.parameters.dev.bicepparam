@@ -7,7 +7,8 @@ using './main.bicep'
 
 // Basic Configuration
 param environmentName = 'ai-hub-citadel-dev'
-param location = 'eastus'
+param location = 'swedencentral'
+param apicLocation = 'swedencentral'
 param resourceGroupName = ''  // Auto-generated based on environmentName
 param tags = {
   'azd-env-name': 'ai-hub-citadel-dev'
@@ -35,6 +36,12 @@ param enableAIFoundry = true
 param enableAIGatewayPiiRedaction = true
 param enableAIModelInference = true
 
+// Azure Managed Redis (AMR)
+param enableManagedRedis = true
+param redisPublicNetworkAccess = 'Disabled'
+param redisSkuName = 'Balanced_B10'
+param redisSkuCapacity = 2
+
 // No Entra ID auth in dev (simplifies testing)
 param entraAuth = false
 
@@ -44,3 +51,7 @@ param useExistingLogAnalytics = false
 // Public network access for easier development
 param cosmosDbPublicAccess = 'Enabled'
 param eventHubNetworkAccess = 'Enabled'
+param keyVaultExternalNetworkAccess = 'Enabled'
+
+// Key Vault SKU (standard is sufficient for dev)
+param keyVaultSkuName = 'standard'

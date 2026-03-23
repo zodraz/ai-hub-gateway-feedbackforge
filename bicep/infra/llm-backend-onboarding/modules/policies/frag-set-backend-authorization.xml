@@ -19,6 +19,10 @@
     
     <!-- Configure authentication and URL rewriting based on backend pool type -->
     <choose>
+        <when condition="@(((string)context.Variables["targetPoolType"]) == "non-llm-request")">
+            <!-- Non-LLM request (e.g., GET operations like listing models) -->
+            <!-- Skip authentication and URL rewriting - request will be handled by operation-specific policy -->
+        </when>
         <when condition="@(((string)context.Variables["targetPoolType"]) == "azure-openai")">
             <!-- Azure OpenAI: Use managed identity authentication with Cognitive Services resource -->
             <authentication-managed-identity resource="https://cognitiveservices.azure.com" output-token-variable-name="msi-access-token" client-id="{{uami-client-id}}" ignore-error="false" />
@@ -26,10 +30,11 @@
                 <value>@("Bearer " + (string)context.Variables["msi-access-token"])</value>
             </set-header>
             
-            <!-- Rewrite URL to inject /deployments/{model}/ path for Azure OpenAI API format -->
+            <!-- Rewrite URL to inject /openai/deployments/{deployment}/ prefix while preserving the original API path -->
             <set-variable name="rewriteTemplate" value="@{
                 string requestedModel = (string)context.Variables["requestedModel"];
-                return string.Format("/deployments/{0}/chat/completions", requestedModel);
+                string path = context.Request.Url.Path.TrimStart('/');
+                return string.Format("openai/deployments/{0}/{1}", requestedModel, path);
             }" />
             <rewrite-uri template="@((string)context.Variables["rewriteTemplate"])" copy-unmatched-params="true" />
         </when>
@@ -40,6 +45,13 @@
             <set-header name="Authorization" exists-action="override">
                 <value>@("Bearer " + (string)context.Variables["msi-access-token"])</value>
             </set-header>
+
+             <!-- Rewrite URL to /models/{original-api-path} format for AI Foundry -->
+            <set-variable name="rewriteTemplate" value="@{
+                string path = context.Request.Url.Path.TrimStart('/');
+                return string.Format("models/{0}", path);
+            }" />
+            <rewrite-uri template="@((string)context.Variables["rewriteTemplate"])" copy-unmatched-params="true" />
         </when>
         <when condition="@(((string)context.Variables["targetPoolType"]) == "external")">
             <!-- External LLM Provider: Authentication handled by backend credentials configuration -->
@@ -54,6 +66,10 @@
         </otherwise>
     </choose>
     
-    <!-- Route request to the selected backend pool -->
-    <set-backend-service backend-id="@((string)context.Variables["targetBackendPool"])" />
+    <!-- Route request to the selected backend pool (skip for non-LLM requests) -->
+    <choose>
+        <when condition="@((string)context.Variables["targetBackendPool"] != "non-llm-request")">
+            <set-backend-service backend-id="@((string)context.Variables["targetBackendPool"])" />
+        </when>
+    </choose>
 </fragment>
